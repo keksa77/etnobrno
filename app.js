@@ -28,7 +28,7 @@ function chyba(e) {
 }
 async function q(p) { var r = await p; if (r.error) throw r.error; return r.data; }
 function otevri(h) { $('sheet').innerHTML = h; $('modal').className = 'modal on'; }
-function zavri() { $('modal').className = 'modal'; }
+function zavri() { stopDikt(); $('modal').className = 'modal'; }
 function modalOtevreny() { return $('modal').className.indexOf('on') >= 0; }
 $('modal').addEventListener('click', function (e) { if (e.target.id === 'modal') zavri(); });
 function cena(id) { return (E && E.ceny.filter(function (c) { return c.id === id; })[0]) || { nazev: '?', cena: 0, druh: 'vstup' }; }
@@ -125,14 +125,14 @@ function karta(x, hl) { var s = PREHLED[x.id] || { v_sale: 0, hotove: 0, jmen: 0
 function renderHome() {
   var d = dnesISO(), A = AKCE;
   var dnes = A.filter(function (a) { return a.datum === d; }), bud = A.filter(function (a) { return a.datum > d; }).reverse(), min = A.filter(function (a) { return a.datum < d; });
-  var h = '<header><h1>Akce</h1><p>Dnes ' + dat(d) + ' · <a href="#" style="color:#cfe0f0" onclick="odhlasit();return false">odhlásit</a></p></header><main><button class="btn big" onclick="novaAkce()">+ Nová akce</button>';
+  var h = '<header><h1>Akce</h1><p>Dnes ' + dat(d) + ' · <a href="#" style="color:#cfe0f0" onclick="renderPripominky();return false">připomínky k aplikaci</a> · <a href="#" style="color:#cfe0f0" onclick="odhlasit();return false">odhlásit</a></p></header><main><button class="btn big" onclick="novaAkce()">+ Nová akce</button>';
   h += '<h3 class="grp">Dnes</h3>' + (dnes.length ? dnes.map(function (x) { return karta(x, true); }).join('') : '<p class="mut">Dnes žádná akce.</p>');
   h += '<h3 class="grp">Nadcházející</h3>' + (bud.length ? bud.map(function (x) { return karta(x, false); }).join('') : '<p class="mut">Žádné.</p>');
   h += '<h3 class="grp">Proběhlé</h3>' + (min.length ? min.map(function (x) { return karta(x, false); }).join('') : '<p class="mut">Žádné.</p>');
-  app(h + '</main>' + verze());
+  app(h + '</main>' + verze() + fab());
 }
 async function otevriAkci(id, qr) { try { await nactiAkci(id); tabJ = 'akce'; renderJ(); if (qr) predat(); } catch (e) { chyba(e); } }
-async function zpetNaSeznam() { E = null; clearInterval(poll); poll = null; try { await nactiSeznam(); } catch (e) { chyba(e); } renderHome(); }
+async function zpetNaSeznam() { E = null; naPrip = false; clearInterval(poll); poll = null; try { await nactiSeznam(); } catch (e) { chyba(e); } renderHome(); }
 function novaAkce() {
   otevri('<h3>Nová akce</h3><label class="f">Kapela<input id="naK"></label><label class="f">Datum<input id="naD" type="date" value="' + dnesISO() + '"></label><label class="f">Klub<input id="naL" value="' + esc(AKCE[0] ? AKCE[0].klub : '') + '"></label><label class="f">Začátek<input id="naZ" type="time"></label>' +
     '<label class="f">Ceník převzít z<select id="naC">' + AKCE.map(function (x) { return '<option value="' + x.id + '">' + esc(x.kapela) + ' ' + dat(x.datum) + '</option>'; }).join('') + '<option value="">– základní ceník –</option></select></label>' +
@@ -151,7 +151,7 @@ function renderJ() {
   var h = '<header><button class="back" onclick="zpetNaSeznam()">‹ Všechny akce</button><h1>' + esc(a.kapela) + ' · ' + dat(a.datum) + '</h1><p>' + esc(a.klub) + (a.zacatek ? ' · ' + a.zacatek : '') + ' · ' + stavAkce({ datum: a.datum, ukoncena: E.konec }) + '</p></header><nav>' +
     tabs.map(function (t) { return '<button class="' + (tabJ === t[0] ? 'on' : '') + '" onclick="tabJ=\'' + t[0] + '\';renderJ()">' + t[1] + '</button>'; }).join('') + '</nav><main>';
   h += ({ akce: jAkce, seznamy: jSeznamy, kody: jKody, vchodar: jVchodar, prubeh: jPrubeh, vyuct: jVyuct })[tabJ]();
-  app(h + '</main>' + verze());
+  app(h + '</main>' + verze() + fab());
   if (tabJ === 'vchodar') kresliQR($('qr'), 5);
   $('print').innerHTML = evidence();
   clearInterval(poll); poll = null;
@@ -299,6 +299,67 @@ function evidence() {
 }
 function tisk() { $('print').innerHTML = evidence(); var t = document.title; document.title = (E.akce.datum || '').replace(/-/g, '') + '_JARMIL_' + (E.akce.kapela || 'akce').replace(/\s+/g, '_') + '_evidence'; window.print(); document.title = t; }
 
+/* =================== PŘIPOMÍNKY K APLIKACI (zkušební provoz) =================== */
+// Text se píše nebo diktuje do jednoho pole. Diktování = převod řeči na text v prohlížeči (Web Speech API), bez nahrávek na server.
+var SR = window.SpeechRecognition || window.webkitSpeechRecognition, REC = null, PRIP = [], naPrip = false;
+function fab() { return '<button class="fab" onclick="pripominka()">💬 Připomínka</button>'; }
+function kdeJsem() {
+  if (TOKEN) return 'Vchodař – ' + ({ seznam: 'Seznam', kod: 'Vstupenka', prodej: 'Prodej', cenik: 'Ceník' })[tabV];
+  if (E) return 'Akce – ' + ({ akce: 'Akce', seznamy: 'Seznamy', kody: 'Vstupenky', vchodar: 'Vchodař', prubeh: 'Průběh', vyuct: 'Vyúčtování' })[tabJ];
+  return 'Seznam akcí';
+}
+function pripominka() {
+  otevri('<h3>Připomínka k aplikaci</h3><p class="mut" style="margin-top:-6px">Co nefunguje, co chybí, jak by to mělo jít. Napište nebo nadiktujte – text pak můžete opravit.</p>' +
+    '<textarea id="pT" rows="6" maxlength="4000" placeholder="Např. Při načítání QR se nic nestalo… / Chtěl bych tady vidět…"></textarea>' +
+    '<div class="dikt"><button type="button" class="btn sec mic" id="pM" onclick="diktuj()">🎤 Diktovat</button><span id="pI" class="mut"></span></div>' +
+    '<label class="f">Kde v aplikaci<input id="pK" maxlength="100" value="' + esc(kdeJsem()) + '"></label>' +
+    '<div class="row"><button class="btn" style="flex:1" onclick="ulozPripominku(this)">Odeslat</button><button class="btn sec" onclick="zavri()">Zpět</button></div>' +
+    (TOKEN ? '' : '<p style="margin:12px 0 0"><a href="#" onclick="zavri();renderPripominky();return false">Zobrazit odeslané připomínky ›</a></p>'));
+}
+function stopDikt() { if (REC) { REC.onend = null; try { REC.stop(); } catch (e) { } REC = null; } var b = $('pM'); if (b) { b.textContent = '🎤 Diktovat'; b.classList.remove('nahrava'); } }
+function diktuj() {
+  var pole = $('pT'), btn = $('pM'), info = $('pI');
+  if (!SR) { info.textContent = 'Tento prohlížeč diktování neumí – použijte mikrofon na klávesnici telefonu.'; return; }
+  if (REC) { REC.stop(); return; }
+  var zaklad = pole.value ? pole.value.replace(/\s*$/, ' ') : '', chybaDikt = false;
+  REC = new SR(); REC.lang = 'cs-CZ'; REC.continuous = true; REC.interimResults = true;
+  REC.onresult = function (e) {
+    var hotovo = '', rozprac = '';
+    for (var i = 0; i < e.results.length; i++) { if (e.results[i].isFinal) hotovo += e.results[i][0].transcript; else rozprac += e.results[i][0].transcript; }
+    pole.value = zaklad + hotovo + rozprac;
+  };
+  REC.onerror = function (e) { chybaDikt = true; info.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Povolte prosím mikrofon pro tuto stránku.' : e.error === 'no-speech' ? 'Nic nebylo slyšet – zkuste to znovu.' : 'Diktování se přerušilo (' + e.error + ').'; };
+  REC.onend = function () { REC = null; btn.textContent = '🎤 Diktovat'; btn.classList.remove('nahrava'); if (!chybaDikt) info.textContent = 'Text můžete před odesláním upravit.'; };
+  try { REC.start(); } catch (e) { REC = null; info.textContent = 'Diktování nejde spustit.'; return; }
+  btn.textContent = '⏹ Zastavit'; btn.classList.add('nahrava'); info.textContent = 'Poslouchám… mluvte česky.';
+}
+async function ulozPripominku(b) {
+  var t = $('pT').value.trim(), k = $('pK').value.trim();
+  if (!t) { toast('Napište nebo nadiktujte, co se děje.', true); return; }
+  stopDikt(); b.disabled = true;
+  try {
+    if (TOKEN) await q(sb.rpc('v_pripominka', { p_token: TOKEN, p_kde: k, p_text: t }));
+    else await q(sb.from('pripominka').insert({ kde: k, akce_id: E ? E.id : null, text: t }));
+    zavri(); toast('Díky, připomínka je uložená.'); if (naPrip) renderPripominky();
+  } catch (e) { b.disabled = false; chyba(e); }
+}
+async function renderPripominky() {
+  E = null; naPrip = true; clearInterval(poll); poll = null;
+  try { PRIP = await q(sb.from('pripominka').select('id,vytvoreno,autor,kde,text,vyreseno').order('vytvoreno', { ascending: false })); } catch (e) { return chyba(e); }
+  var radek = function (p) {
+    var d = new Date(p.vytvoreno);
+    return '<div class="card' + (p.vyreseno ? ' hotovo' : '') + '"><div class="mut">' + d.toLocaleDateString('cs-CZ') + ' ' + cas(p.vytvoreno) + ' · ' + esc(p.autor || '?') + (p.kde ? ' · ' + esc(p.kde) : '') + '</div>' +
+      '<div style="white-space:pre-wrap;margin:6px 0 8px">' + esc(p.text) + '</div>' +
+      '<label class="mut"><input type="checkbox"' + (p.vyreseno ? ' checked' : '') + ' onchange="vyresit(\'' + p.id + '\',this.checked)"> vyřešeno</label></div>';
+  };
+  var ot = PRIP.filter(function (p) { return !p.vyreseno; }), hot = PRIP.filter(function (p) { return p.vyreseno; });
+  app('<header><button class="back" onclick="zpetNaSeznam()">‹ Všechny akce</button><h1>Připomínky k aplikaci</h1><p>Co nefunguje, co chybí, nápady – vidí je správci aplikace</p></header><main>' +
+    '<button class="btn big" onclick="pripominka()">+ Nová připomínka</button>' +
+    '<h3 class="grp">Otevřené (' + ot.length + ')</h3>' + (ot.map(radek).join('') || '<p class="mut">Žádné.</p>') +
+    (hot.length ? '<h3 class="grp">Vyřešené (' + hot.length + ')</h3>' + hot.map(radek).join('') : '') + '</main>' + verze());
+}
+async function vyresit(id, ano) { try { await q(sb.from('pripominka').update({ vyreseno: ano ? new Date().toISOString() : null }).eq('id', id)); renderPripominky(); } catch (e) { chyba(e); } }
+
 /* =================== VCHODAŘ =================== */
 function renderNeplatny() { clearInterval(poll); poll = null; stopCam(); app('<div class="blocked"><h2>Přístup není platný</h2><p class="mut">Akce skončila, nebo pořadatel přístup zrušil. Požádejte ho o nový QR kód.</p></div>' + verze()); }
 async function vNacti() {
@@ -317,7 +378,7 @@ function renderV() {
   var a = E.akce, s = soucty(), tabs = [['seznam', 'Seznam'], ['kod', 'Vstupenka'], ['prodej', 'Prodej'], ['cenik', 'Ceník']];
   var h = '<header><h1>' + esc(a.kapela) + '</h1><p>' + dat(a.datum) + ' · ' + esc(a.klub) + ' · v sále <b>' + s.vSale + '</b></p></header><nav>' + tabs.map(function (t) { return '<button class="' + (tabV === t[0] ? 'on' : '') + '" onclick="stopCam();tabV=\'' + t[0] + '\';renderV()">' + t[1] + '</button>'; }).join('') + '</nav><main>';
   h += ({ seznam: vSeznam, kod: vKod, prodej: vProdej, cenik: vCenik })[tabV]();
-  app(h + '</main>' + verze());
+  app(h + '</main>' + verze() + fab());
   var f = $('hledej'); if (f && hled) { f.focus(); f.setSelectionRange(hled.length, hled.length); }
 }
 function vSeznam() {

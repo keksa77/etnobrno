@@ -77,7 +77,7 @@ table.ct td,table.ct th{padding:7px 4px}
 table.ct th{font-size:12px}
 table.ct td.one{font-weight:bold;color:var(--m);background:#eef4fa}
 table.ct tr.perm td{color:var(--mut)}
-#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#1c7a4a;color:#fff;padding:10px 18px;border-radius:20px;font-weight:bold;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30}
+#toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);background:#1c7a4a;color:#fff;padding:10px 18px;border-radius:20px;font-weight:bold;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30}
 #toast.on{opacity:1}
 #print{display:none}
 @page{size:A4;margin:10mm}
@@ -105,3 +105,9 @@ table.ct tr.perm td{color:var(--mut)}
 .loading{text-align:center;padding:60px 20px;color:var(--mut)}
 .camwrap{position:relative;margin-top:10px}
 .camwrap canvas{display:none}
+/* připomínky k aplikaci (zkušební provoz) */
+.fab{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:20;background:#a35a00;color:#fff;border:0;border-radius:22px;padding:10px 16px;font-weight:bold;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.dikt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 12px}
+.mic.nahrava{background:var(--err);color:#fff;border-color:var(--err);animation:puls 1.2s infinite}
+@keyframes puls{50%{opacity:.7}}
+.card.hotovo{opacity:.65}
