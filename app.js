@@ -1,0 +1,414 @@
+/* Vstup – aplikace pro večer koncertu (Jarmil Škop, TBDB T26-11)
+   Jarmil: přihlášení odkazem z e-mailu, vidí a spravuje vše (RLS v databázi).
+   Vchodař: bez účtu, odkaz z QR kódu  #v=<token>  → jen jedna akce přes funkce v_* . */
+'use strict';
+var CFG = window.JARMIL_CONFIG, sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, detectSessionInUrl: true } });
+var E = null, AKCE = [], PREHLED = {}, tabJ = 'akce', tabV = 'seznam', hled = '', vysl = '', dlg = {}, TOKEN = null, poll = null;
+
+/* ---------- pomocné ---------- */
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function kc(n) { return (Math.round((+n || 0) * 100) / 100).toLocaleString('cs-CZ') + ' Kč'; }
+function cas(t) { return t ? new Date(t).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : ''; }
+function dat(d) { if (!d) return ''; var p = d.split('-'); return +p[2] + '. ' + (+p[1]) + '. ' + p[0]; }
+function digits(s) { return String(s || '').replace(/\D/g, ''); }
+function fmtKod(s) { s = digits(s); return s.length === 7 ? s.slice(0, 3) + '-' + s.slice(3, 6) + '-' + s.slice(6) : s; }
+function dnesISO() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function bez(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+function $(id) { return document.getElementById(id); }
+function app(h) { $('app').innerHTML = h; }
+function toast(t, chyba) { var o = $('toast'); o.textContent = t; o.style.background = chyba ? '#b3261e' : ''; o.className = 'on'; clearTimeout(window._tt); window._tt = setTimeout(function () { o.className = ''; }, chyba ? 4000 : 1800); }
+function chyba(e) {
+  var m = (e && (e.message || e.error_description)) || String(e);
+  if (/pristup_neplatny/.test(m)) { TOKEN && renderNeplatny(); return; }
+  var preklad = { chybi_duvod: 'Napište důvod.', jen_spravce: 'Tento účet nemá přístup.', cena_neexistuje: 'Cena už neexistuje – obnovte stránku.', host_neexistuje: 'Host už neexistuje – obnovte stránku.' };
+  for (var k in preklad) if (m.indexOf(k) >= 0) m = preklad[k];
+  if (/duplicate key/.test(m)) m = 'Už existuje.';
+  if (/Failed to fetch|NetworkError/.test(m)) m = 'Není spojení s internetem. Zkuste to znovu.';
+  toast(m, true);
+}
+async function q(p) { var r = await p; if (r.error) throw r.error; return r.data; }
+function otevri(h) { $('sheet').innerHTML = h; $('modal').className = 'modal on'; }
+function zavri() { $('modal').className = 'modal'; }
+function modalOtevreny() { return $('modal').className.indexOf('on') >= 0; }
+$('modal').addEventListener('click', function (e) { if (e.target.id === 'modal') zavri(); });
+function cena(id) { return (E && E.ceny.filter(function (c) { return c.id === id; })[0]) || { nazev: '?', cena: 0, druh: 'vstup' }; }
+function verze() { var v = window.JARMIL_VERZE || {}; return '<div class="foot">verze ' + esc(v.build) + ' · ' + esc(v.datum) + '</div>'; }
+if (CFG.prostredi) $('dev').innerHTML = '<div class="dev">' + esc(CFG.prostredi) + ' – jen zkušební data</div>';
+
+/* ---------- výpočty (společné) ---------- */
+function soucty() {
+  var r = { vSale: 0, hot: 0, kat: {} };
+  function add(k, n, lidi, kc_) { if (!r.kat[k]) r.kat[k] = { nazev: n, lidi: 0, kc: 0 }; r.kat[k].lidi += lidi; r.kat[k].kc += kc_; r.vSale += lidi; r.hot += kc_; }
+  E.lidi.forEach(function (p) { if (!p.prislo) return; var c = cena(p.cenaId);
+    add((p.typ === 'guest' ? 'G' : 'R') + p.cenaId, (p.typ === 'guest' ? 'Guest list – ' : 'Rezervace – ') + c.nazev + ' ' + c.cena + ' Kč', p.prislo.osob + (p.prislo.plus1 ? 1 : 0), +p.prislo.castka || 0); });
+  E.prodeje.forEach(function (s) { var c = s.cenaId ? cena(s.cenaId) : null;
+    if (c && c.druh === 'perm') { if (!r.kat.P) r.kat.P = { nazev: 'Prodej permanentek na místě', lidi: 0, kc: 0 }; r.kat.P.lidi += s.ks; r.kat.P.kc += s.cena * s.ks; r.hot += s.cena * s.ks; r.vSale += s.ks; return; }
+    add(c ? 'M' + c.id : 'X' + s.cena + '|' + s.duvod, c ? ((c.id === E.naMisteId ? '' : 'Na místě – ') + c.nazev + ' ' + c.cena + ' Kč') : ('Na místě – ' + s.cena + ' Kč (' + s.duvod + ')'), s.ks, s.cena * s.ks); });
+  if (E.kodyPouz) add('K', 'Vstupenky s kódem (QR)', E.kodyPouz, 0);
+  if (E.permN) add('PP', 'Příchod na permanentku', E.permN, 0);
+  return r;
+}
+function plan() { var n = 0; E.lidi.forEach(function (p) { if (!p.naMiste) n += p.osob; }); return n + E.kodyCelkem; }
+function cenikTab() { var N = [1, 2, 3, 4]; return '<table class="ct"><tr><th>Vstupné</th>' + N.map(function (n) { return '<th class="n">' + n + ' os.</th>'; }).join('') + '</tr>' +
+  E.ceny.map(function (c) { var head = '<td><b>' + esc(c.nazev) + '</b></td>'; if (c.druh !== 'vstup') return '<tr class="perm">' + head + '<td class="n" colspan="4">' + c.cena + ' Kč</td></tr>'; if (!+c.cena) return '<tr>' + head + '<td class="n" colspan="4">zdarma</td></tr>';
+    return '<tr>' + head + N.map(function (n) { return '<td class="n' + (n === 1 ? ' one' : '') + '">' + c.cena * n + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>'; }
+
+/* =================== START =================== */
+function hashToken() { var m = location.hash.match(/v=([0-9a-f]{32,})/); return m ? m[1] : null; }
+window.addEventListener('hashchange', function () { start(); });
+async function start() {
+  clearInterval(poll); poll = null;
+  TOKEN = hashToken();
+  if (TOKEN) return vStart();
+  var s = (await sb.auth.getSession()).data.session;
+  if (!s) return renderLogin();
+  var ok = false; try { ok = await q(sb.rpc('je_spravce')); } catch (e) { }
+  if (!ok) { app('<div class="login"><h2>Tento účet nemá přístup</h2><p class="mut">Přihlášen jako ' + esc(s.user.email) + '.</p><button class="btn sec" onclick="odhlasit()">Odhlásit</button></div>'); return; }
+  E = null; await nactiSeznam(); renderHome();
+}
+sb.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_IN' && !TOKEN && !E) start(); });
+
+/* ---------- přihlášení Jarmila ---------- */
+function renderLogin(zprava) {
+  var dev = /[?&]dev=1/.test(location.search);
+  app('<header><h1>Vstup</h1><p>Přihlášení pro pořadatele</p></header><div class="login"><div class="card"><label class="f">E-mail<input id="lE" type="email" autocomplete="email"></label>' +
+    (dev ? '<label class="f">Heslo (jen zkušební účet)<input id="lH" type="password" autocomplete="current-password"></label>' : '') +
+    '<button class="btn" style="width:100%" onclick="prihlasit()">' + (dev ? 'Přihlásit' : 'Poslat přihlašovací odkaz') + '</button><div id="lM" class="' + (zprava && zprava.err ? 'err' : 'mut') + '" style="margin-top:10px">' + esc(zprava ? zprava.t : 'Pošleme vám e-mail s odkazem. Heslo nepotřebujete.') + '</div></div>' +
+    '<p class="mut">Jste na vchodu? Načtěte QR kód od pořadatele – přihlášení nepotřebujete.</p></div>' + verze());
+}
+async function prihlasit() {
+  var email = $('lE').value.trim(), h = $('lH'), m = $('lM');
+  if (!email) { m.className = 'err'; m.textContent = 'Napište e-mail.'; return; }
+  m.className = 'mut'; m.textContent = 'Chvilku…';
+  var r = h ? await sb.auth.signInWithPassword({ email: email, password: h.value })
+    : await sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false, emailRedirectTo: location.href.split('#')[0].split('?')[0] } });
+  if (r.error) { m.className = 'err'; m.textContent = /not allowed|Signups not allowed|not found/i.test(r.error.message) ? 'Tento e-mail nemá přístup.' : 'Nepovedlo se: ' + r.error.message; return; }
+  if (h) return start();
+  m.textContent = 'Odkaz je na cestě. Otevřete e-mail na tomto zařízení a klikněte na něj.';
+}
+async function odhlasit() { await sb.auth.signOut(); E = null; renderLogin(); }
+
+/* =================== JARMIL – data =================== */
+async function nactiSeznam() {
+  AKCE = await q(sb.from('akce').select('id,kapela,datum,klub,zacatek,ukoncena').order('datum', { ascending: false }));
+  PREHLED = {}; (await q(sb.rpc('j_prehled'))).forEach(function (r) { PREHLED[r.akce_id] = r; });
+}
+async function nactiAkci(id) {
+  var r = await Promise.all([
+    q(sb.from('akce').select('*').eq('id', id).single()),
+    q(sb.from('cena').select('*').eq('akce_id', id).order('poradi').order('nazev')),
+    q(sb.from('host').select('*').eq('akce_id', id)),
+    q(sb.from('kod').select('id,kod,pouzit').eq('akce_id', id).order('kod')),
+    q(sb.from('prodej').select('*').eq('akce_id', id).order('cas')),
+    q(sb.from('perm_prichod').select('cas').eq('akce_id', id).order('cas')),
+    q(sb.from('pristup').select('*').eq('akce_id', id).maybeSingle())
+  ]);
+  var a = r[0];
+  E = { id: a.id, akce: { kapela: a.kapela, datum: a.datum, klub: a.klub, zacatek: (a.zacatek || '').slice(0, 5), pocStav: +a.poc_stav },
+    naMisteId: a.na_miste_cena_id, gratisId: a.gratis_cena_id, konec: a.ukoncena, jmenaSmazana: a.jmena_smazana,
+    ceny: r[1].map(function (c) { return { id: c.id, nazev: c.nazev, cena: +c.cena, druh: c.druh, poradi: c.poradi }; }),
+    lidi: r[2].map(hostZDb), kody: r[3], prodeje: r[4].map(prodejZDb), perm: r[5].map(function (x) { return x.cas; }),
+    pristup: r[6] ? { token: r[6].token, platiDo: r[6].plati_do, zrusen: r[6].zrusen } : null };
+  E.kodyCelkem = E.kody.length; E.kodyPouz = E.kody.filter(function (k) { return k.pouzit; }).length; E.permN = E.perm.length;
+}
+function hostZDb(h) { return { id: h.id, jmeno: h.jmeno, osob: h.osob, plus1: h.plus1, cenaId: h.cena_id, typ: h.typ, naMiste: h.na_miste, pozn: h.pozn,
+  prislo: h.prislo_cas ? { osob: h.prislo_osob || 0, plus1: h.prislo_plus1, castka: +h.castka || 0, pozn: h.pozn, cas: h.prislo_cas } : null }; }
+function prodejZDb(p) { return { id: p.id, cenaId: p.cena_id, cena: +p.cena, duvod: p.duvod, ks: p.ks, cas: p.cas }; }
+async function akt(fn) { try { await fn(); await nactiAkci(E.id); renderJ(); } catch (e) { chyba(e); } }
+
+/* =================== JARMIL – seznam akcí =================== */
+function stavAkce(x) { var d = dnesISO(); return x.ukoncena ? 'ukončená' : x.datum === d ? 'dnes' : x.datum > d ? 'nadcházející' : 'proběhlá'; }
+function karta(x, hl) { var s = PREHLED[x.id] || { v_sale: 0, hotove: 0, jmen: 0, kodu: 0 }, st = stavAkce(x);
+  return '<div class="card' + (hl ? ' today' : '') + '"><div class="row" style="justify-content:space-between;align-items:flex-start"><div onclick="otevriAkci(\'' + x.id + '\')" style="cursor:pointer;flex:1"><div style="font-weight:bold;font-size:17px">' + esc(x.kapela) + '</div><div class="mut">' + dat(x.datum) + (x.zacatek ? ' · ' + x.zacatek.slice(0, 5) : '') + ' · ' + esc(x.klub) + '</div>' +
+    (st === 'proběhlá' || st === 'ukončená' ? '<div style="margin-top:4px">' + s.v_sale + ' lidí · ' + kc(s.hotove) + ' hotově</div>' : '<div class="mut" style="margin-top:4px">' + s.jmen + ' jmen na seznamech · ' + s.kodu + ' vstupenek s kódem</div>') + '</div><span class="tag">' + st + '</span></div>' +
+    (hl ? '<div class="row" style="margin-top:10px"><button class="btn" style="flex:1" onclick="otevriAkci(\'' + x.id + '\')">Otevřít akci</button><button class="btn" style="flex:1;background:#1c7a4a" onclick="otevriAkci(\'' + x.id + '\',true)">Předat vchodaři (QR)</button></div>' : '') + '</div>'; }
+function renderHome() {
+  var d = dnesISO(), A = AKCE;
+  var dnes = A.filter(function (a) { return a.datum === d; }), bud = A.filter(function (a) { return a.datum > d; }).reverse(), min = A.filter(function (a) { return a.datum < d; });
+  var h = '<header><h1>Akce</h1><p>Dnes ' + dat(d) + ' · <a href="#" style="color:#cfe0f0" onclick="odhlasit();return false">odhlásit</a></p></header><main><button class="btn big" onclick="novaAkce()">+ Nová akce</button>';
+  h += '<h3 class="grp">Dnes</h3>' + (dnes.length ? dnes.map(function (x) { return karta(x, true); }).join('') : '<p class="mut">Dnes žádná akce.</p>');
+  h += '<h3 class="grp">Nadcházející</h3>' + (bud.length ? bud.map(function (x) { return karta(x, false); }).join('') : '<p class="mut">Žádné.</p>');
+  h += '<h3 class="grp">Proběhlé</h3>' + (min.length ? min.map(function (x) { return karta(x, false); }).join('') : '<p class="mut">Žádné.</p>');
+  app(h + '</main>' + verze());
+}
+async function otevriAkci(id, qr) { try { await nactiAkci(id); tabJ = 'akce'; renderJ(); if (qr) predat(); } catch (e) { chyba(e); } }
+async function zpetNaSeznam() { E = null; clearInterval(poll); poll = null; try { await nactiSeznam(); } catch (e) { chyba(e); } renderHome(); }
+function novaAkce() {
+  otevri('<h3>Nová akce</h3><label class="f">Kapela<input id="naK"></label><label class="f">Datum<input id="naD" type="date" value="' + dnesISO() + '"></label><label class="f">Klub<input id="naL" value="' + esc(AKCE[0] ? AKCE[0].klub : '') + '"></label><label class="f">Začátek<input id="naZ" type="time"></label>' +
+    '<label class="f">Ceník převzít z<select id="naC">' + AKCE.map(function (x) { return '<option value="' + x.id + '">' + esc(x.kapela) + ' ' + dat(x.datum) + '</option>'; }).join('') + '<option value="">– základní ceník –</option></select></label>' +
+    '<p class="mut">Seznamy a vstupenky budou prázdné – vložíte je v akci.</p><div class="row"><button class="btn" style="flex:1" onclick="ulozAkci(this)">Založit</button><button class="btn sec" onclick="zavri()">Zpět</button></div>');
+}
+async function ulozAkci(b) {
+  var k = $('naK').value.trim(), d = $('naD').value; if (!k || !d) { toast('Vyplňte kapelu a datum.', true); return; }
+  b.disabled = true;
+  try { var id = await q(sb.rpc('j_akce_nova', { p_kapela: k, p_datum: d, p_klub: $('naL').value.trim(), p_zacatek: $('naZ').value || null, p_zdroj: $('naC').value || null }));
+    zavri(); await nactiSeznam(); await otevriAkci(id); } catch (e) { b.disabled = false; chyba(e); }
+}
+
+/* =================== JARMIL – akce =================== */
+function renderJ() {
+  var a = E.akce, tabs = [['akce', 'Akce'], ['seznamy', 'Seznamy'], ['kody', 'Vstupenky'], ['vchodar', 'Vchodař'], ['prubeh', 'Průběh'], ['vyuct', 'Vyúčtování']];
+  var h = '<header><button class="back" onclick="zpetNaSeznam()">‹ Všechny akce</button><h1>' + esc(a.kapela) + ' · ' + dat(a.datum) + '</h1><p>' + esc(a.klub) + (a.zacatek ? ' · ' + a.zacatek : '') + ' · ' + stavAkce({ datum: a.datum, ukoncena: E.konec }) + '</p></header><nav>' +
+    tabs.map(function (t) { return '<button class="' + (tabJ === t[0] ? 'on' : '') + '" onclick="tabJ=\'' + t[0] + '\';renderJ()">' + t[1] + '</button>'; }).join('') + '</nav><main>';
+  h += ({ akce: jAkce, seznamy: jSeznamy, kody: jKody, vchodar: jVchodar, prubeh: jPrubeh, vyuct: jVyuct })[tabJ]();
+  app(h + '</main>' + verze());
+  if (tabJ === 'vchodar') kresliQR($('qr'), 5);
+  $('print').innerHTML = evidence();
+  clearInterval(poll); poll = null;
+  if (tabJ === 'prubeh' || tabJ === 'vyuct') poll = setInterval(function () { if (!modalOtevreny() && document.visibilityState === 'visible') nactiAkci(E.id).then(renderJ).catch(function () { }); }, 15000);
+}
+function jAkce() {
+  var a = E.akce;
+  var h = '<div class="card"><h2>Akce</h2><div class="grid2">' +
+    '<label class="f">Kapela<input value="' + esc(a.kapela) + '" onchange="updAkce({kapela:this.value})"></label>' +
+    '<label class="f">Datum<input type="date" value="' + a.datum + '" onchange="updAkce({datum:this.value})"></label>' +
+    '<label class="f">Klub<input value="' + esc(a.klub) + '" onchange="updAkce({klub:this.value})"></label>' +
+    '<label class="f">Začátek<input type="time" value="' + a.zacatek + '" onchange="updAkce({zacatek:this.value||null})"></label>' +
+    '</div><label class="f">Počáteční stav pokladny (Kč)<input type="number" inputmode="numeric" min="0" value="' + (a.pocStav || '') + '" placeholder="hotovost na rozměnění" onchange="updAkce({poc_stav:+this.value||0})"></label></div>';
+  h += '<div class="card"><h2>Ceník</h2><p class="mut">Libovolný počet cenových hladin. Vchodař je uvidí v tabulce 1–4 osoby a jako tlačítka prodeje.</p>';
+  E.ceny.forEach(function (c) {
+    h += '<div style="border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:8px"><input style="width:100%;margin-bottom:6px" value="' + esc(c.nazev) + '" onchange="updCena(\'' + c.id + '\',{nazev:this.value})"><div class="row"><input type="number" min="0" style="width:90px" value="' + c.cena + '" onchange="updCena(\'' + c.id + '\',{cena:+this.value||0})"> Kč <select onchange="updCena(\'' + c.id + '\',{druh:this.value})"><option value="vstup"' + (c.druh === 'vstup' ? ' selected' : '') + '>vstupné</option><option value="perm"' + (c.druh === 'perm' ? ' selected' : '') + '>permanentka</option></select> ' +
+      (c.id === E.naMisteId ? '<span class="tag">plná cena</span>' : c.id === E.gratisId ? '<span class="tag">gratis</span>' : '<button class="btn sm sec" onclick="smazCenu(\'' + c.id + '\')">Smazat</button>') + '</div></div>';
+  });
+  h += '<p><button class="btn sec" onclick="pridejCenu()">+ Přidat cenu</button></p></div>';
+  h += '<div class="card"><h2>Evidence akce (A4 / PDF)</h2><p class="mut">Jedna stránka A4: ceník, seznamy, prodej, vstupenky, permanentky, pokladna. Před akcí jako záložní arch pro vchod, po akci jako záznam. V tisku zvolte „Uložit jako PDF“.</p><button class="btn sec" onclick="tisk()">Vytisknout / uložit PDF</button></div>';
+  h += '<div class="card"><h2>Smazat akci</h2><p class="mut">Smaže akci se všemi seznamy a záznamy. Nejde vrátit.</p><button class="btn red" onclick="smazAkci()">Smazat akci</button></div>';
+  return h;
+}
+function updAkce(o) { if (o.kapela !== undefined && !o.kapela.trim()) { toast('Kapela nesmí být prázdná.', true); return; } akt(function () { return q(sb.from('akce').update(o).eq('id', E.id)); }); }
+function updCena(id, o) { if (o.nazev !== undefined && !o.nazev.trim()) { toast('Název nesmí být prázdný.', true); return; } akt(function () { return q(sb.from('cena').update(o).eq('id', id)); }); }
+function pridejCenu() { akt(function () { return q(sb.from('cena').insert({ akce_id: E.id, nazev: 'Nová cena', cena: 0, druh: 'vstup', poradi: E.ceny.length })); }); }
+function smazCenu(id) {
+  if (E.lidi.some(function (p) { return p.cenaId === id; })) { toast('Tuto cenu má někdo v seznamu. Nejdřív mu změňte cenu.', true); return; }
+  if (!confirm('Smazat cenu „' + cena(id).nazev + '“?')) return;
+  akt(function () { return q(sb.from('cena').delete().eq('id', id)); });
+}
+async function smazAkci() {
+  if (!confirm('Opravdu smazat akci ' + E.akce.kapela + ' ' + dat(E.akce.datum) + ' se všemi záznamy? Nejde vrátit.')) return;
+  try { await q(sb.from('akce').delete().eq('id', E.id)); toast('Akce smazána.'); zpetNaSeznam(); } catch (e) { chyba(e); }
+}
+function cenaSelect(sel, id) { return '<select' + (id ? ' id="' + id + '"' : '') + '>' + E.ceny.filter(function (c) { return c.druh === 'vstup'; }).map(function (c) { return '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.nazev) + ' ' + c.cena + ' Kč</option>'; }).join('') + '</select>'; }
+function jSeznamy() {
+  var h = E.jmenaSmazana ? '<div class="note">Jména hostů byla 90 dní po akci automaticky smazána. Počty a částky zůstaly.</div>' : '';
+  [['rez', 'Rezervace'], ['guest', 'Guest list (zdarma)']].forEach(function (t) {
+    var L = E.lidi.filter(function (p) { return p.typ === t[0]; }).sort(function (a, b) { return a.jmeno.localeCompare(b.jmeno, 'cs'); });
+    h += '<div class="card"><h2>' + t[1] + ' <span class="mut">(' + L.reduce(function (s, p) { return s + p.osob; }, 0) + ' osob)</span></h2>';
+    L.forEach(function (p) {
+      h += '<div style="border-bottom:1px solid var(--line);padding:8px 0"><input style="width:100%" value="' + esc(p.jmeno) + '" onchange="updHost(\'' + p.id + '\',{jmeno:this.value})">' +
+        (p.naMiste ? '<span class="tag new">dopsáno na místě</span>' : '') + (p.prislo ? '<span class="tag ok">přišlo ' + (p.prislo.osob + (p.prislo.plus1 ? 1 : 0)) + '</span>' : '') +
+        '<div class="row" style="margin-top:6px">Osob <input type="number" min="1" max="99" style="width:60px" value="' + p.osob + '" onchange="updHost(\'' + p.id + '\',{osob:Math.max(1,+this.value||1)})">' +
+        '<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" ' + (p.plus1 ? 'checked' : '') + ' onchange="updHost(\'' + p.id + '\',{plus1:this.checked})">+1</label>' +
+        cenaSelect(p.cenaId).replace('<select', '<select onchange="updHost(\'' + p.id + '\',{cena_id:this.value})"') +
+        ' <button class="btn sm sec" onclick="smazHost(\'' + p.id + '\')">×</button></div></div>';
+    });
+    h += '<p class="mut" style="margin-top:12px">Přidat víc jmen najednou – vložte z mailu nebo tabulky, jedno na řádek. Číslo na konci řádku = počet osob, „+1“ = smí mít doprovod.</p>' +
+      '<textarea id="vloz_' + t[0] + '" rows="3" placeholder="' + (t[0] === 'rez' ? 'Jana Nováková 2' : 'Petr Svoboda +1') + '"></textarea>' +
+      '<div class="row" style="margin-top:8px">Cena: ' + cenaSelect(t[0] === 'rez' ? E.naMisteId : E.gratisId, 'vc_' + t[0]) + ' <button class="btn" onclick="vloz(\'' + t[0] + '\')">Přidat</button></div></div>';
+  });
+  return h;
+}
+function updHost(id, o) { if (o.jmeno !== undefined && !o.jmeno.trim()) { toast('Jméno nesmí být prázdné.', true); return; } akt(function () { return q(sb.from('host').update(o).eq('id', id)); }); }
+function smazHost(id) { var p = E.lidi.filter(function (x) { return x.id === id; })[0]; if (!confirm('Smazat ' + p.jmeno + ' ze seznamu?')) return; akt(function () { return q(sb.from('host').delete().eq('id', id)); }); }
+function vloz(typ) {
+  var cid = $('vc_' + typ).value, rows = [];
+  $('vloz_' + typ).value.split(/\n/).forEach(function (r) { r = r.trim(); if (!r) return; var plus = /\+\s*1\b/.test(r); r = r.replace(/\+\s*1\b/, '').trim(); var m = r.match(/^(.*?)[\s,;\t]+(\d{1,2})$/);
+    var j = (m ? m[1] : r).trim(); if (j) rows.push({ akce_id: E.id, jmeno: j.slice(0, 120), osob: m ? Math.max(1, +m[2]) : 1, plus1: plus, cena_id: cid, typ: typ }); });
+  if (!rows.length) { toast('Nic k přidání.', true); return; }
+  akt(async function () { await q(sb.from('host').insert(rows)); toast('Přidáno: ' + rows.length); });
+}
+function jKody() {
+  return '<div class="card"><h2>Vstupenky s QR kódem</h2><p class="mut">Každá vstupenka má QR kód a k němu unikátní číselný kód. Vložte seznam platných kódů – oddělené mezerou, čárkou nebo řádkem.</p>' +
+    '<div class="stats"><div class="stat"><b>' + E.kodyCelkem + '</b><span>platných</span></div><div class="stat"><b>' + E.kodyPouz + '</b><span>odbaveno</span></div><div class="stat"><b>' + (E.kodyCelkem - E.kodyPouz) + '</b><span>zbývá</span></div></div>' +
+    '<textarea id="kodyIn" rows="3" placeholder="123-456-7, 234-567-8 …"></textarea><p><button class="btn" onclick="pridejKody()">Přidat kódy</button></p>' +
+    '<table><tr><th>Kód</th><th>Stav</th><th></th></tr>' + E.kody.map(function (k) { return '<tr><td>' + fmtKod(k.kod) + '</td><td>' + (k.pouzit ? '<span class="tag ok">odbaveno ' + cas(k.pouzit) + '</span>' : '—') + '</td><td>' + (k.pouzit ? '' : '<button class="btn sm sec" onclick="smazKod(\'' + k.id + '\')">×</button>') + '</td></tr>'; }).join('') + '</table></div>';
+}
+function pridejKody() {
+  var t = $('kodyIn').value, mam = {}, rows = [];
+  E.kody.forEach(function (k) { mam[k.kod] = 1; });
+  (t.match(/\d[\d\- ]{2,}\d/g) || []).forEach(function (x) { var d = digits(x); if (d.length < 4 || d.length > 20 || mam[d]) return; mam[d] = 1; rows.push({ akce_id: E.id, kod: d }); });
+  if (!rows.length) { toast('Žádné nové kódy.', true); return; }
+  akt(async function () { await q(sb.from('kod').insert(rows)); toast('Přidáno kódů: ' + rows.length); });
+}
+function smazKod(id) { akt(function () { return q(sb.from('kod').delete().eq('id', id)); }); }
+function odkazVchodare() { return location.href.split('#')[0].split('?')[0] + '#v=' + E.pristup.token; }
+function platny() { return E.pristup && !E.pristup.zrusen && new Date(E.pristup.platiDo) > new Date(); }
+function jVchodar() {
+  var h = '<div class="card"><h2>Přístup pro vchodaře</h2>';
+  if (!platny()) h += '<p>' + (E.pristup && E.pristup.zrusen ? 'Přístup je zrušený. ' : E.pristup ? 'Platnost přístupu skončila. ' : '') + 'Vchodař nemá přístup.</p><button class="btn" onclick="novyPristup()">Vytvořit přístup</button>';
+  else h += '<p class="mut">Vchodař načte QR kód fotoaparátem telefonu a otevře se mu jen tato akce. Nic neinstaluje, nemá účet.</p><div id="qr" style="text-align:center;margin:10px 0"></div>' +
+    '<p class="mut">Platí do ' + new Date(E.pristup.platiDo).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + '.</p>' +
+    '<div class="row"><button class="btn" style="background:#1c7a4a" onclick="predat()">QR přes celou obrazovku</button><button class="btn sec" onclick="kopirujOdkaz()">Zkopírovat odkaz</button><button class="btn red" onclick="zrusPristup()">Zrušit přístup</button></div>';
+  h += '</div><div class="card"><h2>Co vchodař vidí</h2><p><b>Vidí:</b> kapelu a datum, ceník, seznamy jmen s počtem osob a +1, kontrolu vstupenek, prodej na místě, počet lidí v sále.<br><b>Nevidí:</b> počáteční stav a hotovost v pokladně, vyúčtování, seznam kódů, jiné akce, nastavení.</p></div>';
+  h += '<div class="card"><h2>Konec akce</h2><p class="mut">Po ukončení vchodaři přístup zanikne. Vy máte vše dál.</p>' + (E.konec ? '<p><b>Akce je ukončená.</b></p><button class="btn sec" onclick="updAkce({ukoncena:false})">Znovu otevřít</button>' : '<button class="btn red" onclick="if(confirm(\'Ukončit akci? Vchodař ztratí přístup.\'))updAkce({ukoncena:true})">Ukončit akci</button>') + '</div>';
+  return h;
+}
+async function novyPristup() { try { await q(sb.rpc('j_pristup_novy', { p_akce: E.id })); await nactiAkci(E.id); renderJ(); } catch (e) { chyba(e); } }
+function zrusPristup() { if (!confirm('Zrušit přístup vchodaře? Hned přestane vidět akci.')) return; akt(function () { return q(sb.from('pristup').update({ zrusen: true }).eq('akce_id', E.id)); }); }
+function kopirujOdkaz() { var t = document.createElement('textarea'); t.value = odkazVchodare(); document.body.appendChild(t); t.select(); var ok = false; try { ok = document.execCommand('copy'); } catch (e) { } t.remove(); toast(ok ? 'Odkaz zkopírován.' : 'Kopírování nešlo.', !ok); }
+function kresliQR(el, cell) { if (!el || !platny()) return; var o = qrcode(0, 'M'); o.addData(odkazVchodare()); o.make(); el.innerHTML = o.createSvgTag({ cellSize: cell, margin: 2 }); }
+async function predat() {
+  if (!platny()) { try { await q(sb.rpc('j_pristup_novy', { p_akce: E.id })); await nactiAkci(E.id); renderJ(); } catch (e) { return chyba(e); } }
+  otevri('<div style="text-align:center"><h3>' + esc(E.akce.kapela) + ' · ' + dat(E.akce.datum) + '</h3><div class="bigqr" id="bigqr"></div><p><b>Vchodař: namiřte fotoaparát telefonu na kód a otevřete odkaz.</b><br><span class="mut">Nic se neinstaluje. Platí do ' + new Date(E.pristup.platiDo).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + '.</span></p><button class="btn" onclick="zavri()">Hotovo</button></div>');
+  kresliQR($('bigqr'), 8);
+}
+function jPrubeh() {
+  var s = soucty(), ud = [];
+  E.lidi.forEach(function (p) { if (p.prislo) ud.push({ t: p.prislo.cas, x: esc(p.jmeno) + ' – ' + (p.prislo.osob + (p.prislo.plus1 ? 1 : 0)) + ' os., ' + kc(p.prislo.castka) + (p.naMiste ? ' <span class="tag new">dopsáno na místě</span>' : '') + (p.prislo.pozn ? '<div class="note">' + esc(p.prislo.pozn) + '</div>' : '') }); });
+  E.prodeje.forEach(function (x) { var c = x.cenaId ? cena(x.cenaId) : null; ud.push({ t: x.cas, x: 'Prodej ' + x.ks + '× ' + (c ? esc(c.nazev) + ' ' : '') + kc(x.cena) + (x.duvod ? ' <span class="tag new">' + esc(x.duvod) + '</span>' : '') }); });
+  E.kody.forEach(function (k) { if (k.pouzit) ud.push({ t: k.pouzit, x: 'Vstupenka ' + fmtKod(k.kod) }); });
+  E.perm.forEach(function (t) { ud.push({ t: t, x: 'Příchod na permanentku' }); });
+  ud.sort(function (a, b) { return new Date(b.t) - new Date(a.t); });
+  return '<div class="stats"><div class="stat"><b>' + s.vSale + '</b><span>v sále</span></div><div class="stat"><b>' + plan() + '</b><span>plán (seznamy + vstupenky)</span></div><div class="stat"><b>' + kc((E.akce.pocStav || 0) + s.hot) + '</b><span>má být v pokladně</span></div></div>' +
+    '<div class="card"><h2>Co se děje u vchodu</h2><p class="mut">Obnovuje se samo každých 15 s.</p>' + (ud.length ? '<table>' + ud.map(function (u) { return '<tr><td style="width:60px" class="mut">' + cas(u.t) + '</td><td>' + u.x + '</td></tr>'; }).join('') + '</table>' : '<p class="mut">Zatím nikdo neprošel.</p>') + '</div>';
+}
+function jVyuct() {
+  var s = soucty(), rows = '', ma = (E.akce.pocStav || 0) + s.hot;
+  Object.keys(s.kat).forEach(function (k) { var x = s.kat[k]; rows += '<tr><td>' + esc(x.nazev) + '</td><td class="n">' + x.lidi + '</td><td class="n">' + kc(x.kc) + '</td></tr>'; });
+  return '<div class="card"><h2>Vyúčtování – skutečnost</h2><table><tr><th>Kategorie</th><th class="n">Lidí</th><th class="n">Hotově</th></tr>' + (rows || '<tr><td colspan="3" class="mut">Zatím nic.</td></tr>') +
+    '<tr><th>Celkem</th><th class="n"><b>' + s.vSale + '</b></th><th class="n"><b>' + kc(s.hot) + '</b></th></tr></table></div>' +
+    '<div class="card"><h2>Pokladna</h2><table><tr><td>Počáteční stav</td><td class="n">' + kc(E.akce.pocStav) + '</td></tr><tr><td>Tržba v hotovosti</td><td class="n">' + kc(s.hot) + '</td></tr><tr><th>Má být v pokladně</th><th class="n"><b>' + kc(ma) + '</b></th></tr></table>' +
+    '<label class="f" style="margin-top:10px">Skutečně v pokladně (přepočítáno)<input type="number" oninput="$(\'rozdil\').textContent=this.value?(\'Rozdíl: \'+kc((+this.value||0)-' + ma + ')):\'\'"></label><b id="rozdil"></b></div>' +
+    '<div class="card"><h2>Plán × skutečnost</h2><table><tr><th></th><th class="n">Plán</th><th class="n">Přišlo</th></tr>' +
+    '<tr><td>Rezervace a guest list (osob)</td><td class="n">' + E.lidi.filter(function (p) { return !p.naMiste; }).reduce(function (a, p) { return a + p.osob; }, 0) + '</td><td class="n">' + E.lidi.filter(function (p) { return p.prislo && !p.naMiste; }).reduce(function (a, p) { return a + p.prislo.osob + (p.prislo.plus1 ? 1 : 0); }, 0) + '</td></tr>' +
+    '<tr><td>Vstupenky s kódem</td><td class="n">' + E.kodyCelkem + '</td><td class="n">' + E.kodyPouz + '</td></tr></table></div>' +
+    '<div class="note">Nájem, propagace, tržba z předprodeje a výplata kapely tu zatím nejsou. Doplní se, až bude jasné, jak se počítají.</div>';
+}
+
+/* ---------- evidence A4 ---------- */
+function evidence() {
+  var a = E.akce, s = soucty(), now = new Date();
+  function ck(x) { return x ? '☑' : '☐'; }
+  var h = '<div class="hl"><h1>Evidence akce: ' + esc(a.kapela) + ' · ' + dat(a.datum) + '</h1><div>' + esc(a.klub) + (a.zacatek ? ' · začátek ' + a.zacatek : '') + '</div></div>' +
+    '<div class="mut">Vytištěno ' + now.toLocaleDateString('cs-CZ') + ' ' + cas(now) + (E.konec ? ' · akce ukončena' : '') + '. ☑ = zapsáno v aplikaci, ☐ = zatím ne (dopište rukou).</div>';
+  h += '<h3>Ceník (Kč)</h3><div style="width:65%">' + cenikTab() + '</div>';
+  var L = E.lidi.slice().sort(function (x, y) { return (x.typ > y.typ ? -1 : x.typ < y.typ ? 1 : 0) || (x.naMiste - y.naMiste) || x.jmeno.localeCompare(y.jmeno, 'cs'); });
+  h += '<h3>Rezervace a guest list</h3><table><tr><th></th><th>Jméno</th><th>Seznam</th><th class="n">Cena/os.</th><th class="n">Osob</th><th>+1</th><th class="n">Přišlo</th><th class="n">Vybráno</th><th>Čas</th><th>Poznámka</th></tr>' +
+    L.map(function (p) { var c = cena(p.cenaId), r = p.prislo; return '<tr><td>' + ck(r) + '</td><td>' + esc(p.jmeno) + '</td><td>' + (p.typ === 'guest' ? 'guest list' : 'rezervace') + (p.naMiste ? ', dopsáno na místě' : '') + '</td><td class="n">' + c.cena + '</td><td class="n">' + p.osob + '</td><td>' + (p.plus1 ? (r ? (r.plus1 ? 'přišel' : 'ne') : 'smí') : '') + '</td><td class="n">' + (r ? r.osob + (r.plus1 ? 1 : 0) : '') + '</td><td class="n">' + (r ? r.castka : '') + '</td><td>' + (r ? cas(r.cas) : '') + '</td><td>' + esc(p.pozn || '') + '</td></tr>'; }).join('') +
+    '<tr><td>☐</td><td style="height:17px"></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(4) + '</table>';
+  var sk = {}; E.prodeje.forEach(function (x) { var c = x.cenaId ? cena(x.cenaId) : null, k = (c ? c.nazev : 'Jiná cena') + '|' + x.cena + '|' + (x.duvod || ''); if (!sk[k]) sk[k] = { n: c ? c.nazev : 'Jiná cena', c: x.cena, d: x.duvod, ks: 0 }; sk[k].ks += x.ks; });
+  var rows = Object.keys(sk).map(function (k) { var x = sk[k]; return '<tr><td>' + esc(x.n) + '</td><td class="n">' + x.c + '</td><td>' + esc(x.d || '') + '</td><td class="n">' + x.ks + '</td><td class="n">' + x.c * x.ks + '</td></tr>'; }).join('');
+  h += '<div class="two"><div><h3>Prodej na místě</h3><table><tr><th>Cena</th><th class="n">Kč</th><th>Důvod</th><th class="n">Ks</th><th class="n">Celkem</th></tr>' + (rows || '<tr><td colspan="5" class="mut">zatím nic</td></tr>') + '<tr><td colspan="5">Dopsáno rukou: <span class="ln">&nbsp;</span></td></tr></table>' +
+    '<h3>Permanentky</h3><table><tr><td>Příchody na permanentku (v aplikaci)</td><td class="n"><b>' + E.permN + '</b></td></tr><tr><td colspan="2">Dopsáno rukou: <span class="ln">&nbsp;</span></td></tr></table></div>';
+  h += '<div><h3>Vstupenky s kódem – odbaveno ' + E.kodyPouz + ' z ' + E.kodyCelkem + '</h3><div class="kody">' + E.kody.map(function (k) { return '<div>' + ck(k.pouzit) + ' ' + fmtKod(k.kod) + '</div>'; }).join('') + '</div></div></div>';
+  var ma = (a.pocStav || 0) + s.hot;
+  h += '<div class="two"><div><h3>Souhrn</h3><table><tr><td>V sále (zapsáno)</td><td class="n"><b>' + s.vSale + '</b></td></tr><tr><td>Plán (seznamy + vstupenky)</td><td class="n">' + plan() + '</td></tr>' +
+    Object.keys(s.kat).map(function (k) { var x = s.kat[k]; return '<tr><td class="mut">' + esc(x.nazev) + '</td><td class="n mut">' + x.lidi + ' os. · ' + x.kc + ' Kč</td></tr>'; }).join('') + '</table></div>' +
+    '<div><h3>Pokladna</h3><table><tr><td>Počáteční stav</td><td class="n">' + (a.pocStav ? a.pocStav + ' Kč' : '') + '</td></tr><tr><td>Tržba v hotovosti (zapsáno)</td><td class="n">' + s.hot + ' Kč</td></tr><tr><td><b>Má být v pokladně</b></td><td class="n"><b>' + ma + ' Kč</b></td></tr><tr><td>Skutečně v pokladně</td><td style="height:18px"></td></tr><tr><td>Rozdíl</td><td style="height:18px"></td></tr></table>' +
+    '<p style="margin-top:16px">Podpis vchodař: <span class="ln">&nbsp;</span></p><p style="margin-top:16px">Podpis Jarmil: <span class="ln">&nbsp;</span></p></div></div>';
+  return h;
+}
+function tisk() { $('print').innerHTML = evidence(); var t = document.title; document.title = (E.akce.datum || '').replace(/-/g, '') + '_JARMIL_' + (E.akce.kapela || 'akce').replace(/\s+/g, '_') + '_evidence'; window.print(); document.title = t; }
+
+/* =================== VCHODAŘ =================== */
+function renderNeplatny() { clearInterval(poll); poll = null; stopCam(); app('<div class="blocked"><h2>Přístup není platný</h2><p class="mut">Akce skončila, nebo pořadatel přístup zrušil. Požádejte ho o nový QR kód.</p></div>' + verze()); }
+async function vNacti() {
+  var d = await q(sb.rpc('v_nacti', { p_token: TOKEN }));
+  E = { akce: { kapela: d.akce.kapela, datum: d.akce.datum, klub: d.akce.klub, zacatek: (d.akce.zacatek || '').slice(0, 5) }, naMisteId: d.akce.na_miste_cena_id, gratisId: d.akce.gratis_cena_id,
+    ceny: d.ceny.map(function (c) { return { id: c.id, nazev: c.nazev, cena: +c.cena, druh: c.druh }; }), lidi: d.hoste.map(hostZDb), prodeje: d.prodeje.map(prodejZDb),
+    permN: d.perm, kodyCelkem: d.kody_celkem, kodyPouz: d.kody_pouzite };
+}
+async function vStart() {
+  try { await vNacti(); } catch (e) { return chyba(e); }
+  renderV();
+  poll = setInterval(function () { if (!modalOtevreny() && !stream && document.visibilityState === 'visible' && !(document.activeElement && document.activeElement.tagName === 'INPUT')) vNacti().then(renderV).catch(chyba); }, 15000);
+}
+async function vAkce(fn) { try { var r = await fn(); await vNacti(); renderV(); return r; } catch (e) { chyba(e); } }
+function renderV() {
+  var a = E.akce, s = soucty(), tabs = [['seznam', 'Seznam'], ['kod', 'Vstupenka'], ['prodej', 'Prodej'], ['cenik', 'Ceník']];
+  var h = '<header><h1>' + esc(a.kapela) + '</h1><p>' + dat(a.datum) + ' · ' + esc(a.klub) + ' · v sále <b>' + s.vSale + '</b></p></header><nav>' + tabs.map(function (t) { return '<button class="' + (tabV === t[0] ? 'on' : '') + '" onclick="stopCam();tabV=\'' + t[0] + '\';renderV()">' + t[1] + '</button>'; }).join('') + '</nav><main>';
+  h += ({ seznam: vSeznam, kod: vKod, prodej: vProdej, cenik: vCenik })[tabV]();
+  app(h + '</main>' + verze());
+  var f = $('hledej'); if (f && hled) { f.focus(); f.setSelectionRange(hled.length, hled.length); }
+}
+function vSeznam() {
+  var L = E.lidi.filter(function (p) { return !hled || bez(p.jmeno).indexOf(bez(hled)) >= 0; });
+  L.sort(function (a, b) { return (!!a.prislo - !!b.prislo) || a.jmeno.localeCompare(b.jmeno, 'cs'); });
+  return '<input id="hledej" placeholder="Hledat jméno…" style="width:100%;font-size:17px;margin-bottom:10px" value="' + esc(hled) + '" oninput="hled=this.value;renderV()">' +
+    L.map(function (p) { var c = cena(p.cenaId); return '<div class="person' + (p.prislo ? ' done' : '') + '" onclick="odbav(\'' + p.id + '\')"><div><div class="nm">' + esc(p.jmeno) + (p.plus1 ? ' <span class="tag">+1</span>' : '') + (p.naMiste ? ' <span class="tag new">dopsáno</span>' : '') + '</div><div class="sub">' + (p.typ === 'guest' ? 'Guest list' : 'Rezervace') + ' · ' + p.osob + ' os. · ' + (c.cena ? c.cena + ' Kč/os.' : 'zdarma') + (p.prislo ? ' · přišlo ' + (p.prislo.osob + (p.prislo.plus1 ? 1 : 0)) + ' v ' + cas(p.prislo.cas) : '') + '</div></div><div style="font-size:22px">' + (p.prislo ? '✓' : '›') + '</div></div>'; }).join('') +
+    (L.length ? '' : '<p class="mut">Nikdo takový na seznamu není.</p>') +
+    '<button class="btn sec big" style="margin-top:8px" onclick="novyHost()">+ Přidat hosta, který není na seznamu</button>';
+}
+function odbav(id) {
+  var p = E.lidi.filter(function (x) { return x.id === id; })[0], c = cena(p.cenaId);
+  dlg = { id: id, osob: p.prislo ? p.prislo.osob : p.osob, plus1: p.prislo ? p.prislo.plus1 : false };
+  otevri('<h3>' + esc(p.jmeno) + '</h3><p class="mut">' + (p.typ === 'guest' ? 'Guest list – zdarma' : 'Rezervace – ' + c.cena + ' Kč za osobu') + (p.plus1 ? ' · smí mít doprovod +1' : '') + '</p>' +
+    'Kolik jich přišlo:<div class="step"><button onclick="dlg.osob=Math.max(0,dlg.osob-1);prepocti()">−</button><b id="dO">' + dlg.osob + '</b><button onclick="dlg.osob=Math.min(99,dlg.osob+1);prepocti()">+</button><span class="mut">ze ' + p.osob + '</span></div>' +
+    (p.plus1 ? '<label style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" ' + (dlg.plus1 ? 'checked' : '') + ' onchange="dlg.plus1=this.checked" style="width:22px;height:22px"> Přišel i doprovod (+1)</label>' : '') +
+    '<label class="f">Vybráno hotově (Kč)<input type="number" inputmode="numeric" min="0" id="dK" value="' + (p.prislo ? p.prislo.castka : dlg.osob * c.cena) + '"></label>' +
+    '<label class="f">Poznámka<input id="dN" maxlength="500" value="' + esc(p.pozn || '') + '" placeholder="např. přišla na vstupenku od jiného hosta"></label>' +
+    '<div class="row"><button class="btn" style="flex:1" onclick="potvrdOdbav(this)">Potvrdit vstup</button>' + (p.prislo ? '<button class="btn sec" onclick="zrusOdbav(this)">Vrátit</button>' : '') + '<button class="btn sec" onclick="zavri()">Zpět</button></div>');
+}
+function prepocti() { var p = E.lidi.filter(function (x) { return x.id === dlg.id; })[0]; $('dO').textContent = dlg.osob; $('dK').value = dlg.osob * cena(p.cenaId).cena; }
+function potvrdOdbav(b) { b.disabled = true; var k = +$('dK').value || 0, n = $('dN').value.trim(); zavri(); hled = '';
+  vAkce(function () { return q(sb.rpc('v_odbav', { p_token: TOKEN, p_host: dlg.id, p_osob: dlg.osob, p_plus1: !!dlg.plus1, p_castka: k, p_pozn: n })); }).then(function () { toast('Zapsáno.'); }); }
+function zrusOdbav(b) { b.disabled = true; zavri(); vAkce(function () { return q(sb.rpc('v_odbav', { p_token: TOKEN, p_host: dlg.id, p_osob: 0, p_plus1: false, p_castka: 0, p_pozn: '' })); }); }
+function novyHost() {
+  otevri('<h3>Host navíc</h3><p class="mut">Pořadatel uvidí, že byl dopsán na místě.</p><label class="f">Jméno<input id="nJ" maxlength="120" value="' + esc(hled) + '"></label><label class="f">Počet osob<input id="nO" type="number" value="1" min="1" max="99"></label><label class="f">Cena za osobu' + cenaSelect(E.gratisId, 'nC') + '</label><label class="f">Kdo ho pustil / proč<input id="nN" maxlength="500" placeholder="např. Jarmil po telefonu"></label><div class="row"><button class="btn" style="flex:1" onclick="ulozHost(this)">Pustit dovnitř</button><button class="btn sec" onclick="zavri()">Zpět</button></div>');
+}
+function ulozHost(b) {
+  var j = $('nJ').value.trim(); if (!j) { toast('Napište jméno.', true); return; }
+  var o = Math.min(99, Math.max(1, +$('nO').value || 1)), c = $('nC').value, n = $('nN').value.trim(); b.disabled = true; zavri(); hled = '';
+  vAkce(function () { return q(sb.rpc('v_host_novy', { p_token: TOKEN, p_jmeno: j, p_osob: o, p_cena: c, p_pozn: n })); }).then(function () { toast('Host zapsán.'); });
+}
+function vKod() {
+  return '<div class="card"><button class="btn big" onclick="skenuj()">📷 Načíst QR kód</button><div id="cam"></div>' +
+    '<p class="mut" style="text-align:center;margin:12px 0 6px">nebo zadejte číselný kód ze vstupenky</p><div class="row"><input id="kodIn" inputmode="numeric" placeholder="123-456-7" style="flex:1;font-size:20px;letter-spacing:1px" onkeydown="if(event.key===\'Enter\')over(this.value)"><button class="btn" onclick="over($(\'kodIn\').value)">Ověřit</button></div>' +
+    '<div id="vysl">' + vysl + '</div><p class="mut" style="margin-top:10px">Odbaveno ' + E.kodyPouz + ' z ' + E.kodyCelkem + ' vstupenek.</p></div>' +
+    '<div class="card"><h2>Permanentka</h2><p class="mut">Host ukáže permanentku – klepněte.</p><button class="btn big sec" onclick="permPrichod(this)">+1 příchod na permanentku <span class="mut">(' + E.permN + ')</span></button></div>';
+}
+var overuji = false, posledni = { kod: '', t: 0 };
+async function over(v) {
+  var d = digits(v); if (!d || overuji) return;
+  if (d === posledni.kod && Date.now() - posledni.t < 4000) return; posledni = { kod: d, t: Date.now() };
+  overuji = true; stopCam();
+  try { var r = await q(sb.rpc('v_over_kod', { p_token: TOKEN, p_kod: d }));
+    vysl = r.stav === 'platna' ? '<div class="result ok">✓ Platná vstupenka<small>' + fmtKod(d) + ' – pusťte dovnitř</small></div>'
+      : r.stav === 'pouzita' ? '<div class="result war">! Už použitá<small>' + fmtKod(d) + ' prošla v ' + cas(r.cas) + '</small></div>'
+      : '<div class="result err">✕ Neznámý kód<small>' + esc(fmtKod(d)) + ' – není mezi platnými vstupenkami</small></div>';
+    if (navigator.vibrate) navigator.vibrate(r.stav === 'platna' ? 80 : [100, 60, 100]);
+    await vNacti(); renderV();
+  } catch (e) { chyba(e); } finally { overuji = false; }
+}
+function permPrichod(b) { b.disabled = true; vAkce(function () { return q(sb.rpc('v_perm', { p_token: TOKEN })); }).then(function () { vysl = '<div class="result ok">✓ Permanentka započtena<small>dnes už ' + E.permN + ' příchodů na permanentku</small></div>'; renderV(); }); }
+var stream = null, raf = null;
+function stopCam() { if (raf) { cancelAnimationFrame(raf); raf = null; } if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } }
+function skenuj() {
+  var box = $('cam');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { box.innerHTML = '<div class="note">Kamera v tomto prohlížeči nejde. Zadejte číslo ručně.</div>'; return; }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function (s) {
+    stream = s; box.innerHTML = '<div class="camwrap"><video id="vid" playsinline autoplay muted></video><canvas id="cv"></canvas></div><button class="btn sec" style="width:100%;margin-top:6px" onclick="stopCam();renderV()">Zavřít kameru</button>';
+    var v = $('vid'), cv = $('cv'), cx = cv.getContext('2d', { willReadFrequently: true }); v.srcObject = s;
+    (function krok() {
+      if (!stream) return;
+      if (v.readyState === v.HAVE_ENOUGH_DATA) {
+        var w = v.videoWidth, h = v.videoHeight, sc = Math.min(1, 640 / Math.max(w, h)); cv.width = w * sc; cv.height = h * sc;
+        cx.drawImage(v, 0, 0, cv.width, cv.height);
+        var res = jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+        if (res && res.data) { var m = res.data.match(/\d{3}-?\d{3}-?\d/) || res.data.match(/\d{4,20}/); over(m ? m[0] : res.data); return; }
+      }
+      raf = requestAnimationFrame(krok);
+    })();
+  }).catch(function () { box.innerHTML = '<div class="note">Kamera není dostupná (zamítnuté povolení). Povolte kameru v prohlížeči, nebo zadejte číslo ručně.</div>'; });
+}
+function vProdej() {
+  var vs = E.ceny.filter(function (c) { return c.druh === 'vstup' && c.cena > 0; }), pm = E.ceny.filter(function (c) { return c.druh === 'perm'; });
+  var dnes = E.prodeje.reduce(function (a, x) { return a + x.ks; }, 0);
+  var h = '<div class="card"><h2>Prodej na místě</h2><p class="mut">Klepněte na počet vstupenek, které člověk nebo skupina právě platí.</p>';
+  vs.forEach(function (c) { h += '<div class="prc"><div class="prh"><b>' + esc(c.nazev) + '</b><span>' + c.cena + ' Kč / os.</span></div><div class="pr">' + [1, 2, 3, 4].map(function (n) { return '<button onclick="prodej(this,\'' + c.id + '\',' + n + ')"><b>' + n + '×</b><span>' + (c.cena * n) + ' Kč</span></button>'; }).join('') + '</div></div>'; });
+  h += '<div class="pr" style="grid-template-columns:1fr;margin-top:6px"><button class="alt" onclick="jinaCena()"><b>Jiná cena</b><span>sleva, výjimka – s důvodem</span></button></div>';
+  if (pm.length) h += '<h2 style="margin-top:16px">Prodej permanentky</h2>' + pm.map(function (c) { return '<div class="pr" style="grid-template-columns:1fr"><button onclick="prodej(this,\'' + c.id + '\',1)"><b>' + esc(c.nazev) + '</b><span>' + c.cena + ' Kč</span></button></div>'; }).join('');
+  h += '</div><div class="card"><h2>Prodáno dnes: ' + dnes + ' vstupenek</h2>' + (E.prodeje.length ? '<table>' + E.prodeje.slice().reverse().map(function (x) { var c = x.cenaId ? cena(x.cenaId) : null; return '<tr><td class="mut" style="width:56px">' + cas(x.cas) + '</td><td>' + x.ks + '× ' + (c ? esc(c.nazev) + ' ' + x.cena + ' Kč' : x.cena + ' Kč – ' + esc(x.duvod)) + '</td><td class="n">' + kc(x.cena * x.ks) + '</td><td><button class="btn sm sec" onclick="smazProdej(\'' + x.id + '\')">×</button></td></tr>'; }).join('') + '</table>' : '<p class="mut">Zatím nic.</p>') + '</div>';
+  return h;
+}
+function prodej(b, cid, ks) { var c = cena(cid); b.disabled = true; vAkce(function () { return q(sb.rpc('v_prodej', { p_token: TOKEN, p_cena: cid, p_ks: ks })); }).then(function () { toast('Zapsáno: ' + ks + '× ' + c.nazev + ' = ' + kc(c.cena * ks)); }); }
+function smazProdej(id) { if (!confirm('Smazat tento prodej?')) return; vAkce(function () { return q(sb.rpc('v_prodej_smaz', { p_token: TOKEN, p_id: id })); }); }
+function jinaCena() { otevri('<h3>Jiná cena</h3><label class="f">Cena za osobu (Kč)<input id="jC" type="number" inputmode="numeric" min="0"></label><label class="f">Počet osob<input id="jK" type="number" value="1" min="1" max="50"></label><label class="f">Důvod (povinný)<input id="jD" list="duvody" maxlength="200" placeholder="např. rodina kapely"><datalist id="duvody"><option>rodina kapely</option><option>sleva – student</option><option>domluveno s Jarmilem</option><option>doprovod hosta z guest listu</option></datalist></label><div class="row"><button class="btn" style="flex:1" onclick="ulozJinou(this)">Uložit</button><button class="btn sec" onclick="zavri()">Zpět</button></div>'); }
+function ulozJinou(b) {
+  var cS = $('jC').value, c = +cS, k = Math.min(50, Math.max(1, +$('jK').value || 1)), d = $('jD').value.trim();
+  if (cS === '' || isNaN(c) || c < 0) { toast('Napište cenu.', true); return; } if (!d) { toast('Napište důvod – pořadatel ho uvidí ve vyúčtování.', true); return; }
+  b.disabled = true; zavri(); vAkce(function () { return q(sb.rpc('v_prodej_jina', { p_token: TOKEN, p_cena: c, p_ks: k, p_duvod: d })); }).then(function () { toast('Zapsáno: ' + k + '× ' + kc(c)); });
+}
+function vCenik() { return '<div class="card"><h2>Ceník (Kč)</h2>' + cenikTab() + '<p class="mut" style="margin-top:8px">Sloupec = kolik lidí platí najednou.</p></div>'; }
+
+window.addEventListener('beforeprint', function () { if (E && !TOKEN) $('print').innerHTML = evidence(); });
+start();
