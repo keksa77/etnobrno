@@ -16,12 +16,13 @@ nav button.on{color:var(--m);border-bottom-color:var(--m);font-weight:bold}
 .rozc button.on{background:var(--m);color:#fff;box-shadow:inset 0 -4px 0 var(--a)}
 @media (min-width:640px){.rozc{grid-template-columns:repeat(6,1fr)}}
 div.f{margin-bottom:8px}
-.stepper{display:grid;grid-template-columns:auto 1fr auto;gap:6px;margin-top:3px}
-.stepper input{width:100%;min-width:0;font-size:18px;text-align:center;margin:0}
-.stepper .krok{padding:8px 10px;font-size:14px;white-space:nowrap}
-input.penize{display:block;width:100%;font-size:22px;text-align:center;font-weight:bold;padding:10px}
-.krokyKc{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0 4px}
-.krokyKc .btn{min-height:48px;font-size:17px;padding:6px 0}
+/* Jednotný prvek hodnota + tlačítka (částky po 10 Kč, čas po 10 min) */
+.kp{margin:3px 0 4px}
+.kp-val{display:block;width:100%;min-width:0;font:bold 22px Verdana,sans-serif;text-align:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--txt);margin:0}
+.kp-kc{position:relative}.kp-kc span{position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--mut);font-size:15px}
+.kp-b{display:grid;gap:6px;margin-top:6px}
+.kp-b button{min-height:48px;border:1px solid var(--m);border-radius:8px;background:#fff;color:var(--m);font-weight:bold;font-size:17px;padding:4px 0}
+.kp-b button:active{background:var(--m);color:#fff}
 main{max-width:760px;margin:0 auto;padding:14px 14px 90px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
 .card h2{margin:0 0 10px;font-size:15px;color:var(--m)}
@@ -129,3 +130,5 @@ table.ct tr.perm td{color:var(--mut)}
 .card.hotovo{opacity:.65}
 /* Na telefonu údaje akce pod sebou (musí být za .grid2) */
 @media (max-width:520px){.grid2{grid-template-columns:1fr;gap:0}}
+/* Na telefonu jen kulatá ikona, aby plovoucí tlačítko nezakrývalo tlačítka ±10/±100 */
+@media (max-width:520px){.fab{width:50px;height:50px;padding:0;border-radius:50%;font-size:22px;right:10px}.fab-tx{display:none}}

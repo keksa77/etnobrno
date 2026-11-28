@@ -173,7 +173,8 @@ function renderHome() {
 async function otevriAkci(id, qr) { try { await nactiAkci(id); tabJ = 'akce'; renderJ(); if (qr) predat(); } catch (e) { chyba(e); } }
 async function zpetNaSeznam() { E = null; naPrip = false; naPrehled = false; clearInterval(poll); poll = null; try { await nactiSeznam(); } catch (e) { chyba(e); } renderHome(); }
 function novaAkce() {
-  otevri('<h3>Nová akce</h3><label class="f">Kapela<input id="naK"></label><label class="f">Datum<input id="naD" type="date" value="' + dnesISO() + '"></label><label class="f">Klub' + klubPole('naL', AKCE[0] ? AKCE[0].klub : '', '') + '</label><div class="f"><label class="f" for="naZ" style="margin:0">Začátek</label>' + casPole('naZ', '20:00', '') + '</div>' +
+  otevri('<h3>Nová akce</h3><label class="f">Kapela<input id="naK"></label><label class="f">Datum<input id="naD" type="date" value="' + dnesISO() + '"></label><label class="f">Klub' + klubPole('naL', AKCE[0] ? AKCE[0].klub : '', '') + '</label><div class="f"><label class="f" for="naZ" style="margin:0">Začátek</label>' + krokPole('naZ', '20:00', 'cas') + '</div>' +
+    '<div class="f"><label class="f" for="naP" style="margin:0">Počáteční stav pokladny</label>' + krokPole('naP', 2000, 'kc') + '</div>' +
     '<label class="f">Ceník převzít z<select id="naC">' + AKCE.map(function (x) { return '<option value="' + x.id + '">' + esc(x.kapela) + ' ' + dat(x.datum) + '</option>'; }).join('') + '<option value="">– základní ceník –</option></select></label>' +
     '<p class="mut">Seznamy a vstupenky budou prázdné – vložíte je v akci.</p><div class="row"><button class="btn" style="flex:1" onclick="ulozAkci(this)">Založit</button><button class="btn sec" onclick="zavri()">Zpět</button></div>');
 }
@@ -181,6 +182,7 @@ async function ulozAkci(b) {
   var k = $('naK').value.trim(), d = $('naD').value; if (!k || !d) { toast('Vyplňte kapelu a datum.', true); return; }
   b.disabled = true;
   try { var id = await q(sb.rpc('j_akce_nova', { p_kapela: k, p_datum: d, p_klub: klubHodnota('naL'), p_zacatek: $('naZ').value || null, p_zdroj: $('naC').value || null }));
+    await q(sb.from('akce').update({ poc_stav: krokHodnota('naP') }).eq('id', id));
     zavri(); await nactiSeznam(); await otevriAkci(id); } catch (e) { b.disabled = false; chyba(e); }
 }
 
@@ -202,11 +204,12 @@ function jAkce() {
     '<label class="f">Kapela<input value="' + esc(a.kapela) + '" onchange="updAkce({kapela:this.value})"></label>' +
     '<label class="f">Datum<input type="date" value="' + a.datum + '" onchange="updAkce({datum:this.value})"></label>' +
     '<label class="f">Klub' + klubPole('akL', a.klub, 'ulozKlub') + '</label>' +
-    '<div class="f"><label class="f" for="akZ" style="margin:0">Začátek</label>' + casPole('akZ', a.zacatek, 'ulozZacatek') + '</div>' +
-    '</div><label class="f" for="akP" style="margin:6px 0 0">Počáteční stav pokladny (Kč)</label>' + penizePole('akP', a.pocStav || 0) + '</div>';
+    '<div class="f"><label class="f" for="akZ" style="margin:0">Začátek</label>' + krokPole('akZ', a.zacatek, 'cas', function (v) { updAkce({ zacatek: v }); }) + '</div>' +
+    '</div><label class="f" for="akP" style="margin:6px 0 0">Počáteční stav pokladny</label>' + krokPole('akP', a.pocStav, 'kc', function (v) { updAkce({ poc_stav: v }); }) + '</div>';
   h += '<div class="card"><h2>Ceník</h2><p class="mut">Libovolný počet cenových hladin. Vchodař je uvidí v tabulce 1–4 osoby a jako tlačítka prodeje.</p>';
   E.ceny.forEach(function (c) {
-    h += '<div style="border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:8px"><input style="width:100%;margin-bottom:6px" value="' + esc(c.nazev) + '" onchange="updCena(\'' + c.id + '\',{nazev:this.value})"><div class="row"><input type="number" min="0" style="width:90px" value="' + c.cena + '" onchange="updCena(\'' + c.id + '\',{cena:+this.value||0})"> Kč <select onchange="updCena(\'' + c.id + '\',{druh:this.value})"><option value="vstup"' + (c.druh === 'vstup' ? ' selected' : '') + '>vstupné</option><option value="perm"' + (c.druh === 'perm' ? ' selected' : '') + '>permanentka</option></select> ' +
+    h += '<div style="border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:8px"><input style="width:100%;margin-bottom:6px" value="' + esc(c.nazev) + '" onchange="updCena(\'' + c.id + '\',{nazev:this.value})">' +
+      (c.id === E.gratisId ? '<p style="margin:4px 0 8px"><b>0 Kč</b> – zdarma</p>' : krokPole('cP_' + c.id, c.cena, 'kc', function (v) { updCena(c.id, { cena: v }); })) + '<div class="row" style="margin-top:6px"><select onchange="updCena(\'' + c.id + '\',{druh:this.value})"><option value="vstup"' + (c.druh === 'vstup' ? ' selected' : '') + '>vstupné</option><option value="perm"' + (c.druh === 'perm' ? ' selected' : '') + '>permanentka</option></select> ' +
       (c.id === E.naMisteId ? '<span class="tag">plná cena</span>' : c.id === E.gratisId ? '<span class="tag">gratis</span>' : '<button class="btn sm sec" onclick="smazCenu(\'' + c.id + '\')">Smazat</button>') + '</div></div>';
   });
   h += '<p><button class="btn sec" onclick="pridejCenu()">+ Přidat cenu</button></p></div>';
@@ -225,22 +228,28 @@ function klubPole(id, hod, ulozFn) {
 }
 function klubHodnota(id) { var v = $(id).value; return (v === '__jiny' ? $(id + '_t').value : v).trim(); }
 function ulozKlub() { var k = klubHodnota('akL'); if (k) updAkce({ klub: k }); }
-// Začátek: krok 10 minut tlačítky, výchozí 20:00.
-function casPole(id, hod, ulozFn) {
-  var b = function (d, t) { return '<button type="button" class="btn sec krok" onclick="posunCas(\'' + id + '\',' + d + (ulozFn ? ',' + ulozFn : '') + ')">' + t + '</button>'; };
-  return '<div class="stepper">' + b(-10, '−10 min') + '<input id="' + id + '" type="time" step="600" value="' + esc(hod || '20:00') + '"' + (ulozFn ? ' onchange="' + ulozFn + '()"' : '') + '>' + b(10, '+10 min') + '</div>';
+// Jednotný prvek „hodnota + tlačítka“ (Keksa 28. 11. 2026): částky v Kč krok 10 (−100 / −10 / +10 / +100),
+// čas krok 10 minut (−10 min / +10 min). Stejný vzhled všude; ukládá se 0,7 s po posledním klepnutí.
+var KROK = {};
+function krokPole(id, hod, typ, ulozit) {
+  KROK[id] = { typ: typ, ulozit: ulozit };
+  var D = typ === 'cas' ? [[-10, '−10 min'], [10, '+10 min']] : [[-100, '−100'], [-10, '−10'], [10, '+10'], [100, '+100']];
+  var inp = typ === 'cas' ? '<input id="' + id + '" class="kp-val" type="time" step="600" value="' + esc(hod || '20:00') + '" onchange="krokZmena(\'' + id + '\')">'
+    : '<div class="kp-kc"><input id="' + id + '" class="kp-val" type="number" inputmode="numeric" min="0" step="10" value="' + zaokr10(hod) + '" onchange="krokZmena(\'' + id + '\')"><span>Kč</span></div>';
+  return '<div class="kp">' + inp + '<div class="kp-b" style="grid-template-columns:repeat(' + D.length + ',1fr)">' +
+    D.map(function (x) { return '<button type="button" onclick="krokPosun(\'' + id + '\',' + x[0] + ')">' + x[1] + '</button>'; }).join('') + '</div></div>';
 }
-function posunCas(id, d, fn) { var v = $(id).value || '20:00', p = v.split(':'), m = (+p[0] * 60 + +p[1] + d + 1440) % 1440;
-  m = Math.round(m / 10) * 10 % 1440; $(id).value = ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); if (fn) odloz(fn); }
-function ulozZacatek() { updAkce({ zacatek: $('akZ').value || null }); }
-// Počáteční stav pokladny: −100 / −10 / +10 / +100, uloží se chvíli po posledním klepnutí.
-function penizePole(id, hod) {
-  var b = function (d) { return '<button type="button" class="btn sec" onclick="posunPenize(\'' + id + '\',' + d + ')">' + (d > 0 ? '+' : '−') + Math.abs(d) + '</button>'; };
-  return '<input id="' + id + '" class="penize" type="number" inputmode="numeric" min="0" value="' + (+hod || 0) + '" onchange="ulozPocStav()"><div class="krokyKc">' + b(-100) + b(-10) + b(10) + b(100) + '</div>';
+function zaokr10(v) { return Math.max(0, Math.round((+v || 0) / 10) * 10); }
+function krokPosun(id, d) {
+  var el = $(id), k = KROK[id];
+  if (k.typ === 'cas') { var p = (el.value || '20:00').split(':'), m = (Math.round((+p[0] * 60 + +p[1]) / 10) * 10 + d + 1440) % 1440;
+    el.value = ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); }
+  else el.value = zaokr10((+el.value || 0) + d);
+  if (k.ulozit) odloz(id, function () { k.ulozit(krokHodnota(id)); });
 }
-function posunPenize(id, d) { $(id).value = Math.max(0, (+$(id).value || 0) + d); odloz(ulozPocStav); }
-function ulozPocStav() { updAkce({ poc_stav: Math.max(0, +$('akP').value || 0) }); }
-var _odloz = {}; function odloz(fn) { var k = fn.name; clearTimeout(_odloz[k]); _odloz[k] = setTimeout(fn, 700); }
+function krokZmena(id) { var k = KROK[id]; if (k.typ !== 'cas') $(id).value = zaokr10($(id).value); if (k.ulozit) odloz(id, function () { k.ulozit(krokHodnota(id)); }, 0); }
+function krokHodnota(id) { return KROK[id].typ === 'cas' ? ($(id).value || null) : zaokr10($(id).value); }
+var _odloz = {}; function odloz(k, fn, ms) { clearTimeout(_odloz[k]); _odloz[k] = setTimeout(fn, ms == null ? 700 : ms); }
 function updAkce(o) { if (o.kapela !== undefined && !o.kapela.trim()) { toast('Kapela nesmí být prázdná.', true); return; } akt(function () { return q(sb.from('akce').update(o).eq('id', E.id)); }); }
 function updCena(id, o) { if (o.nazev !== undefined && !o.nazev.trim()) { toast('Název nesmí být prázdný.', true); return; } akt(function () { return q(sb.from('cena').update(o).eq('id', id)); }); }
 function pridejCenu() { akt(function () { return q(sb.from('cena').insert({ akce_id: E.id, nazev: 'Nová cena', cena: 0, druh: 'vstup', poradi: E.ceny.length })); }); }
@@ -249,9 +258,19 @@ function smazCenu(id) {
   if (!confirm('Smazat cenu „' + cena(id).nazev + '“?')) return;
   akt(function () { return q(sb.from('cena').delete().eq('id', id)); });
 }
-async function smazAkci() {
-  if (!confirm('Opravdu smazat akci ' + E.akce.kapela + ' ' + dat(E.akce.datum) + ' se všemi záznamy? Nejde vrátit.')) return;
-  try { await q(sb.from('akce').delete().eq('id', E.id)); toast('Akce smazána.'); zpetNaSeznam(); } catch (e) { chyba(e); }
+// Smazání akce má dvě pojistky (Keksa 28. 11. 2026): 1. okno s tím, co se smaže, 2. ještě jednou „Opravdu?“.
+// Výchozí (modré) tlačítko je vždy „Ne, nechat“.
+function smazAkci() {
+  var n = E.lidi.length, p = E.prodeje.length, k = E.kodyCelkem;
+  otevri('<h3>Smazat akci?</h3><p><b>' + esc(E.akce.kapela) + ' · ' + dat(E.akce.datum) + '</b></p><p>Smaže se akce se vším: ' + n + ' jmen na seznamech, ' + k + ' vstupenek, ' + p + ' zápisů prodeje, vyúčtování a pokladna. <b>Nejde to vrátit.</b></p>' +
+    '<div class="row"><button class="btn" style="flex:1" onclick="zavri()">Ne, nechat</button><button class="btn red" onclick="smazAkci2()">Smazat…</button></div>');
+}
+function smazAkci2() {
+  otevri('<h3>Opravdu smazat?</h3><p>Ptám se ještě jednou: akce <b>' + esc(E.akce.kapela) + ' · ' + dat(E.akce.datum) + '</b> se smaže natrvalo.</p>' +
+    '<div class="row"><button class="btn" style="flex:1" onclick="zavri()">Ne, nechat</button><button class="btn red" onclick="smazAkciTed(this)">Ano, smazat natrvalo</button></div>');
+}
+async function smazAkciTed(b) { b.disabled = true;
+  try { await q(sb.from('akce').delete().eq('id', E.id)); zavri(); toast('Akce smazána.'); zpetNaSeznam(); } catch (e) { b.disabled = false; chyba(e); }
 }
 function cenaSelect(sel, id) { return '<select' + (id ? ' id="' + id + '"' : '') + '>' + E.ceny.filter(function (c) { return c.druh === 'vstup'; }).map(function (c) { return '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' + esc(c.nazev) + ' ' + c.cena + ' Kč</option>'; }).join('') + '</select>'; }
 function jSeznamy() {
@@ -477,7 +496,7 @@ function prehledCsv() {
 /* =================== PŘIPOMÍNKY K APLIKACI (zkušební provoz) =================== */
 // Text se píše nebo diktuje do jednoho pole. Diktování = převod řeči na text v prohlížeči (Web Speech API), bez nahrávek na server.
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition, REC = null, PRIP = [], naPrip = false;
-function fab() { return '<button class="fab" onclick="pripominka()">💬 Připomínka</button>'; }
+function fab() { return '<button class="fab" onclick="pripominka()" aria-label="Připomínka" title="Připomínka k aplikaci"><span>💬</span><span class="fab-tx"> Připomínka</span></button>'; }
 function kdeJsem() {
   if (TOKEN) return 'Vchodař – ' + ({ seznam: 'Seznam', kod: 'Vstupenka', prodej: 'Prodej', cenik: 'Ceník' })[tabV];
   if (E) return 'Akce – ' + ({ akce: 'Akce', seznamy: 'Seznamy', kody: 'Vstupenky', vchodar: 'Vchodař', prubeh: 'Průběh', vyuct: 'Vyúčtování' })[tabJ];
