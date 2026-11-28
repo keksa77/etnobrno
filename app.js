@@ -266,7 +266,7 @@ function jVchodar() {
   else h += '<p class="mut">Vchodař načte QR kód fotoaparátem telefonu a otevře se mu jen tato akce. Nic neinstaluje, nemá účet.</p><div id="qr" style="text-align:center;margin:10px 0"></div>' +
     '<p class="mut">Platí do ' + new Date(E.pristup.platiDo).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) + '.</p>' +
     '<div class="row"><button class="btn" style="background:#1c7a4a" onclick="predat()">QR přes celou obrazovku</button><button class="btn sec" onclick="kopirujOdkaz()">Zkopírovat odkaz</button><button class="btn red" onclick="zrusPristup()">Zrušit přístup</button></div>';
-  h += '</div><div class="card"><h2>Co vchodař vidí</h2><p><b>Vidí:</b> kapelu a datum, ceník, seznamy jmen s počtem osob a +1, kontrolu vstupenek, prodej na místě, počet lidí v sále.<br><b>Nevidí:</b> počáteční stav a hotovost v pokladně, vyúčtování, seznam kódů, jiné akce, nastavení.</p></div>';
+  h += '</div><div class="card"><h2>Co vchodař vidí</h2><p><b>Vidí:</b> kapelu a datum, ceník, seznamy jmen s počtem osob a +1, kontrolu vstupenek, prodej na místě, počet lidí v sále, počáteční stav a hotovost v pokladně.<br><b>Nevidí:</b> vyúčtování, seznam kódů, jiné akce, nastavení.</p></div>';
   h += '<div class="card"><h2>Konec akce</h2><p class="mut">Po ukončení vchodaři přístup zanikne. Vy máte vše dál.</p>' + (E.konec ? '<p><b>Akce je ukončená.</b></p><button class="btn sec" onclick="updAkce({ukoncena:false})">Znovu otevřít</button>' : '<button class="btn red" onclick="if(confirm(\'Ukončit akci? Vchodař ztratí přístup.\'))updAkce({ukoncena:true})">Ukončit akci</button>') + '</div>';
   return h;
 }
