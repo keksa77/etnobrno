@@ -10,6 +10,18 @@ header p{margin:2px 0 0;font-size:12.5px;opacity:.85}
 nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
 nav button{background:none;border:0;border-bottom:3px solid transparent;padding:11px 14px;white-space:nowrap;color:var(--mut);font-size:14px}
 nav button.on{color:var(--m);border-bottom-color:var(--m);font-weight:bold}
+/* Rozcestník akce – velká tlačítka pro palec (Keksa 28. 11. 2026) */
+.rozc{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:760px;margin:0 auto;padding:12px 14px 0}
+.rozc button{min-height:52px;border:1px solid var(--m);border-radius:8px;background:#fff;color:var(--m);font-weight:bold;font-size:15px;padding:6px 4px}
+.rozc button.on{background:var(--m);color:#fff;box-shadow:inset 0 -4px 0 var(--a)}
+@media (min-width:640px){.rozc{grid-template-columns:repeat(6,1fr)}}
+div.f{margin-bottom:8px}
+.stepper{display:grid;grid-template-columns:auto 1fr auto;gap:6px;margin-top:3px}
+.stepper input{width:100%;min-width:0;font-size:18px;text-align:center;margin:0}
+.stepper .krok{padding:8px 10px;font-size:14px;white-space:nowrap}
+input.penize{display:block;width:100%;font-size:22px;text-align:center;font-weight:bold;padding:10px}
+.krokyKc{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0 4px}
+.krokyKc .btn{min-height:48px;font-size:17px;padding:6px 0}
 main{max-width:760px;margin:0 auto;padding:14px 14px 90px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
 .card h2{margin:0 0 10px;font-size:15px;color:var(--m)}
@@ -115,3 +127,5 @@ table.ct tr.perm td{color:var(--mut)}
 .mic.nahrava{background:var(--err);color:#fff;border-color:var(--err);animation:puls 1.2s infinite}
 @keyframes puls{50%{opacity:.7}}
 .card.hotovo{opacity:.65}
+/* Na telefonu údaje akce pod sebou (musí být za .grid2) */
+@media (max-width:520px){.grid2{grid-template-columns:1fr;gap:0}}
