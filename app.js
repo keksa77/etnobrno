@@ -3,7 +3,7 @@
    Vchodař: bez účtu, odkaz z QR kódu  #v=<token>  → jen jedna akce přes funkce v_* . */
 'use strict';
 var CFG = window.JARMIL_CONFIG, sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, detectSessionInUrl: true } });
-var E = null, AKCE = [], PREHLED = {}, tabJ = 'akce', tabV = 'seznam', hled = '', vysl = '', dlg = {}, TOKEN = null, poll = null;
+var UZIV = null, E = null, AKCE = [], PREHLED = {}, tabJ = 'akce', tabV = 'seznam', hled = '', vysl = '', dlg = {}, TOKEN = null, poll = null;
 
 /* ---------- pomocné ---------- */
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -62,6 +62,7 @@ async function start() {
   if (TOKEN) return vStart();
   var s = (await sb.auth.getSession()).data.session;
   if (!s) return renderLogin();
+  UZIV = s.user;
   var ok = false; try { ok = await q(sb.rpc('je_spravce')); } catch (e) { }
   if (!ok) { app('<div class="login"><h2>Tento účet nemá přístup</h2><p class="mut">Přihlášen jako ' + esc(s.user.email) + '.</p><button class="btn sec" onclick="odhlasit()">Odhlásit</button></div>'); return; }
   E = null; await nactiSeznam(); renderHome();
@@ -69,24 +70,51 @@ async function start() {
 sb.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_IN' && !TOKEN && !E) start(); });
 
 /* ---------- přihlášení Jarmila ---------- */
+// Pořadatel se přihlašuje e-mailem a heslem (Keksa 28. 11. 2026). Odkaz z e-mailu je jen náhradní cesta:
+// první přihlášení (heslo ještě není) a zapomenuté heslo – po přihlášení odkazem si heslo nastaví v aplikaci.
 function renderLogin(zprava) {
-  var dev = /[?&]dev=1/.test(location.search);
-  app('<header><h1>Vstup</h1><p>Přihlášení pro pořadatele</p></header><div class="login"><div class="card"><label class="f">E-mail<input id="lE" type="email" autocomplete="email"></label>' +
-    (dev ? '<label class="f">Heslo (jen zkušební účet)<input id="lH" type="password" autocomplete="current-password"></label>' : '') +
-    '<button class="btn" style="width:100%" onclick="prihlasit()">' + (dev ? 'Přihlásit' : 'Poslat přihlašovací odkaz') + '</button><div id="lM" class="' + (zprava && zprava.err ? 'err' : 'mut') + '" style="margin-top:10px">' + esc(zprava ? zprava.t : 'Pošleme vám e-mail s odkazem. Heslo nepotřebujete.') + '</div></div>' +
+  app('<header><h1>Vstup</h1><p>Přihlášení pro pořadatele</p></header><div class="login"><div class="card"><form onsubmit="prihlasit();return false">' +
+    '<label class="f">E-mail<input id="lE" type="email" autocomplete="username"></label>' +
+    '<label class="f">Heslo<input id="lH" type="password" autocomplete="current-password"></label>' +
+    '<button class="btn" style="width:100%">Přihlásit</button></form>' +
+    '<div id="lM" class="' + (zprava && zprava.err ? 'err' : 'mut') + '" style="margin-top:10px">' + esc(zprava ? zprava.t : '') + '</div>' +
+    '<p style="margin:12px 0 0;font-size:13px"><a href="#" onclick="poslatOdkaz();return false">Nemám heslo nebo jsem ho zapomněl – poslat přihlašovací odkaz e-mailem</a></p></div>' +
     '<p class="mut">Jste na vchodu? Načtěte QR kód od pořadatele – přihlášení nepotřebujete.</p></div>' + verze());
 }
 async function prihlasit() {
-  var email = $('lE').value.trim(), h = $('lH'), m = $('lM');
-  if (!email) { m.className = 'err'; m.textContent = 'Napište e-mail.'; return; }
+  var email = $('lE').value.trim(), heslo = $('lH').value, m = $('lM');
+  if (!email || !heslo) { m.className = 'err'; m.textContent = 'Vyplňte e-mail i heslo.'; return; }
   m.className = 'mut'; m.textContent = 'Chvilku…';
-  var r = h ? await sb.auth.signInWithPassword({ email: email, password: h.value })
-    : await sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false, emailRedirectTo: location.href.split('#')[0].split('?')[0] } });
-  if (r.error) { m.className = 'err'; m.textContent = /not allowed|Signups not allowed|not found/i.test(r.error.message) ? 'Tento e-mail nemá přístup.' : 'Nepovedlo se: ' + r.error.message; return; }
-  if (h) return start();
-  m.textContent = 'Odkaz je na cestě. Otevřete e-mail na tomto zařízení a klikněte na něj.';
+  var r = await sb.auth.signInWithPassword({ email: email, password: heslo });
+  if (r.error) { m.className = 'err'; m.textContent = /invalid login credentials/i.test(r.error.message) ? 'Špatný e-mail nebo heslo. Heslo ještě nemáte? Použijte odkaz níže.' : 'Nepovedlo se: ' + r.error.message; return; }
+  start();
 }
-async function odhlasit() { await sb.auth.signOut(); E = null; renderLogin(); }
+async function poslatOdkaz() {
+  var email = $('lE').value.trim(), m = $('lM');
+  if (!email) { m.className = 'err'; m.textContent = 'Nahoře napište svůj e-mail a klikněte na odkaz znovu.'; return; }
+  m.className = 'mut'; m.textContent = 'Chvilku…';
+  var r = await sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false, emailRedirectTo: location.href.split('#')[0].split('?')[0] } });
+  if (r.error) { m.className = 'err'; m.textContent = /not allowed|Signups not allowed|not found/i.test(r.error.message) ? 'Tento e-mail nemá přístup.' : /rate limit|seconds/i.test(r.error.message) ? 'E-mailů bylo poslední dobou moc, zkuste to za hodinu.' : 'Nepovedlo se: ' + r.error.message; return; }
+  m.textContent = 'Odkaz je na cestě (e-mail může být anglicky). Otevřete ho na tomto zařízení a pak si nastavte heslo.';
+}
+function maHeslo() { return !!(UZIV && UZIV.user_metadata && UZIV.user_metadata.heslo_nastaveno); }
+function zmenHeslo() {
+  otevri('<h3>' + (maHeslo() ? 'Změnit heslo' : 'Nastavit heslo') + '</h3><form onsubmit="ulozHeslo();return false">' +
+    '<input type="email" autocomplete="username" value="' + esc(UZIV ? UZIV.email : '') + '" hidden>' +
+    '<label class="f">Nové heslo (aspoň 8 znaků)<input id="hN" type="password" autocomplete="new-password" minlength="8"></label>' +
+    '<label class="f">Heslo znovu<input id="hZ" type="password" autocomplete="new-password"></label>' +
+    '<div class="row"><button class="btn" style="flex:1" id="hB">Uložit heslo</button><button type="button" class="btn sec" onclick="zavri()">Zpět</button></div></form>');
+}
+async function ulozHeslo() {
+  var n = $('hN').value, z = $('hZ').value;
+  if (n.length < 8) { toast('Heslo musí mít aspoň 8 znaků.', true); return; }
+  if (n !== z) { toast('Hesla se neshodují.', true); return; }
+  $('hB').disabled = true;
+  var r = await sb.auth.updateUser({ password: n, data: { heslo_nastaveno: true } });
+  if (r.error) { $('hB').disabled = false; toast(/same/i.test(r.error.message) ? 'Nové heslo je stejné jako staré.' : 'Nepovedlo se: ' + r.error.message, true); return; }
+  UZIV = r.data.user; zavri(); toast('Heslo je uložené.'); if (!E && !naPrip) renderHome();
+}
+async function odhlasit() { await sb.auth.signOut(); E = null; UZIV = null; renderLogin(); }
 
 /* =================== JARMIL – data =================== */
 async function nactiSeznam() {
@@ -125,7 +153,7 @@ function karta(x, hl) { var s = PREHLED[x.id] || { v_sale: 0, hotove: 0, jmen: 0
 function renderHome() {
   var d = dnesISO(), A = AKCE;
   var dnes = A.filter(function (a) { return a.datum === d; }), bud = A.filter(function (a) { return a.datum > d; }).reverse(), min = A.filter(function (a) { return a.datum < d; });
-  var h = '<header><h1>Akce</h1><p>Dnes ' + dat(d) + ' · <a href="#" style="color:#cfe0f0" onclick="renderPripominky();return false">připomínky k aplikaci</a> · <a href="#" style="color:#cfe0f0" onclick="odhlasit();return false">odhlásit</a></p></header><main><button class="btn big" onclick="novaAkce()">+ Nová akce</button>';
+  var h = '<header><h1>Akce</h1><p>Dnes ' + dat(d) + ' · <a href="#" style="color:#cfe0f0" onclick="renderPripominky();return false">připomínky k aplikaci</a> · <a href="#" style="color:#cfe0f0" onclick="zmenHeslo();return false">heslo</a> · <a href="#" style="color:#cfe0f0" onclick="odhlasit();return false">odhlásit</a></p></header><main>' + (maHeslo() ? '' : '<div class="card" style="background:var(--warb);border-color:#e6c48a"><b>Nastavte si heslo.</b> Pak se budete přihlašovat e-mailem a heslem, bez čekání na e-mail. <button class="btn sm" style="margin-top:8px" onclick="zmenHeslo()">Nastavit heslo</button></div>') + '<button class="btn big" onclick="novaAkce()">+ Nová akce</button>';
   h += '<h3 class="grp">Dnes</h3>' + (dnes.length ? dnes.map(function (x) { return karta(x, true); }).join('') : '<p class="mut">Dnes žádná akce.</p>');
   h += '<h3 class="grp">Nadcházející</h3>' + (bud.length ? bud.map(function (x) { return karta(x, false); }).join('') : '<p class="mut">Žádné.</p>');
   h += '<h3 class="grp">Proběhlé</h3>' + (min.length ? min.map(function (x) { return karta(x, false); }).join('') : '<p class="mut">Žádné.</p>');
