@@ -1,2 +1,2 @@
 // Doplní nasazení (GitHub Actions). V repozitáři zůstává 'dev'.
-window.JARMIL_VERZE = { build: 32, datum: '28. 11. 2026 15:48' };
+window.ETNOBRNO_VERZE = { build: 34, datum: '28. 11. 2026 17:14' };

@@ -1,8 +1,8 @@
 /* Vstup – aplikace pro večer koncertu (Jarmil Škop, TBDB T26-11)
-   Jarmil: přihlášení odkazem z e-mailu, vidí a spravuje vše (RLS v databázi).
+   Jarmil (správce): přihlášení e-mailem a heslem, vidí a spravuje vše (RLS v databázi).
    Vchodař: bez účtu, odkaz z QR kódu  #v=<token>  → jen jedna akce přes funkce v_* . */
 'use strict';
-var CFG = window.JARMIL_CONFIG, sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, detectSessionInUrl: true } });
+var CFG = window.ETNOBRNO_CONFIG, sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, detectSessionInUrl: true } });
 var UZIV = null, E = null, AKCE = [], PREHLED = {}, tabJ = 'akce', tabV = 'seznam', hled = '', vysl = '', dlg = {}, TOKEN = null, poll = null;
 
 /* ---------- pomocné ---------- */
@@ -32,7 +32,7 @@ function zavri() { stopDikt(); $('modal').className = 'modal'; }
 function modalOtevreny() { return $('modal').className.indexOf('on') >= 0; }
 // Okno se zavírá jen tlačítkem (Zpět / Zavřít) – klik vedle by zahodil rozepsaná data (Keksa 28. 11. 2026).
 function cena(id) { return (E && E.ceny.filter(function (c) { return c.id === id; })[0]) || { nazev: '?', cena: 0, druh: 'vstup' }; }
-function verze() { var v = window.JARMIL_VERZE || {}; return '<div class="foot">verze ' + esc(v.build) + ' · ' + esc(v.datum) + '</div>'; }
+function verze() { var v = window.ETNOBRNO_VERZE || {}; return '<div class="foot">verze ' + esc(v.build) + ' · ' + esc(v.datum) + '</div>'; }
 if (CFG.prostredi) $('dev').innerHTML = '<div class="dev">' + esc(CFG.prostredi) + ' – jen zkušební data</div>';
 
 /* ---------- výpočty (společné) ---------- */
@@ -116,7 +116,7 @@ async function ulozHeslo() {
 }
 async function odhlasit() { await sb.auth.signOut(); E = null; UZIV = null; renderLogin(); }
 
-/* =================== JARMIL – data =================== */
+/* =================== SPRÁVCE – data =================== */
 async function nactiSeznam() {
   AKCE = await q(sb.from('akce').select('id,kapela,datum,klub,zacatek,ukoncena').order('datum', { ascending: false }));
   PREHLED = {}; (await q(sb.rpc('j_prehled'))).forEach(function (r) { PREHLED[r.akce_id] = r; });
@@ -155,7 +155,7 @@ function hostZDb(h) { return { id: h.id, jmeno: h.jmeno, osob: h.osob, plus1: h.
 function prodejZDb(p) { return { id: p.id, cenaId: p.cena_id, cena: +p.cena, duvod: p.duvod, ks: p.ks, cas: p.cas }; }
 async function akt(fn) { try { await fn(); await nactiAkci(E.id); renderJ(); } catch (e) { chyba(e); } }
 
-/* =================== JARMIL – seznam akcí =================== */
+/* =================== SPRÁVCE – seznam akcí =================== */
 function stavAkce(x) { var d = dnesISO(); return x.ukoncena ? 'ukončená' : x.datum === d ? 'dnes' : x.datum > d ? 'nadcházející' : 'proběhlá'; }
 function karta(x, hl) { var s = PREHLED[x.id] || { v_sale: 0, hotove: 0, jmen: 0, kodu: 0 }, st = stavAkce(x);
   return '<div class="card' + (hl ? ' today' : '') + '"><div class="row" style="justify-content:space-between;align-items:flex-start"><div onclick="otevriAkci(\'' + x.id + '\')" style="cursor:pointer;flex:1"><div style="font-weight:bold;font-size:17px">' + esc(x.kapela) + '</div><div class="mut">' + dat(x.datum) + (x.zacatek ? ' · ' + x.zacatek.slice(0, 5) : '') + ' · ' + esc(x.klub) + '</div>' +
@@ -186,7 +186,7 @@ async function ulozAkci(b) {
     zavri(); await nactiSeznam(); await otevriAkci(id); } catch (e) { b.disabled = false; chyba(e); }
 }
 
-/* =================== JARMIL – akce =================== */
+/* =================== SPRÁVCE – akce =================== */
 function renderJ() {
   var a = E.akce, tabs = [['akce', 'Akce'], ['seznamy', 'Seznamy'], ['kody', 'Vstupenky'], ['vchodar', 'Vchodař'], ['prubeh', 'Průběh'], ['vyuct', 'Vyúčtování']];
   var h = '<header><button class="back" onclick="zpetNaSeznam()">‹ Všechny akce</button><h1>' + esc(a.kapela) + ' · ' + dat(a.datum) + '</h1><p>' + esc(a.klub) + (a.zacatek ? ' · ' + a.zacatek : '') + ' · ' + stavAkce({ datum: a.datum, ukoncena: E.konec }) + '</p></header><div class="rozc">' +
@@ -414,7 +414,7 @@ function jVyuct() {
     '';
 }
 function jUzaverka(b) { var v = uzaverkaHodnota(); if (v === null) return; b.disabled = true;
-  akt(function () { return q(sb.from('akce').update({ pokl_skutecne: v, pokl_pozn: $('uN').value.trim(), pokl_uzavreno: new Date().toISOString(), pokl_kdo: 'Jarmil' }).eq('id', E.id)); }).then(function () { toast('Pokladna uzavřena.'); }); }
+  akt(function () { return q(sb.from('akce').update({ pokl_skutecne: v, pokl_pozn: $('uN').value.trim(), pokl_uzavreno: new Date().toISOString(), pokl_kdo: 'EtnoBrno' }).eq('id', E.id)); }).then(function () { toast('Pokladna uzavřena.'); }); }
 // J11 – položky, které Jarmil jen zapíše. Aplikace z nich nic nepočítá, dokud není známý výpočet (Keksa 20. a 28. 11. 2026).
 var VY = [['najem', 'Nájem'], ['promo_fix', 'Promo fix'], ['promo_plus', 'Promo plus'], ['sms', 'SMS tržba'], ['perm', 'Permanentky']];
 function jVyPolozky() {
@@ -447,10 +447,10 @@ function evidence() {
     (a.pokl ? '<tr><td>Skutečně v pokladně (' + esc(a.pokl.kdo) + ')</td><td class="n">' + a.pokl.castka + ' Kč</td></tr><tr><td>Rozdíl</td><td class="n">' + (a.pokl.castka - ma) + ' Kč</td></tr>' + (a.pokl.pozn ? '<tr><td colspan="2">' + esc(a.pokl.pozn) + '</td></tr>' : '')
       : '<tr><td>Skutečně v pokladně</td><td style="height:18px"></td></tr><tr><td>Rozdíl</td><td style="height:18px"></td></tr>') + '</table>' +
     (a.vy && VY.some(function (x) { return a.vy[x[0]] != null; }) || (a.vy && a.vy.pozn) ? '<h3>Další položky (zapsáno ručně, nepočítá se)</h3><table>' + VY.filter(function (x) { return a.vy[x[0]] != null; }).map(function (x) { return '<tr><td>' + x[1] + '</td><td class="n">' + (+a.vy[x[0]]) + ' Kč</td></tr>'; }).join('') + (a.vy.pozn ? '<tr><td colspan="2">' + esc(a.vy.pozn) + '</td></tr>' : '') + '</table>' : '') +
-    '<p style="margin-top:16px">Podpis vchodař: <span class="ln">&nbsp;</span></p><p style="margin-top:16px">Podpis Jarmil: <span class="ln">&nbsp;</span></p></div></div>';
+    '<p style="margin-top:16px">Podpis vchodař: <span class="ln">&nbsp;</span></p><p style="margin-top:16px">Podpis EtnoBrno: <span class="ln">&nbsp;</span></p></div></div>';
   return h;
 }
-function tisk() { $('print').innerHTML = evidence(); var t = document.title; document.title = (E.akce.datum || '').replace(/-/g, '') + '_JARMIL_' + (E.akce.kapela || 'akce').replace(/\s+/g, '_') + '_evidence'; window.print(); document.title = t; }
+function tisk() { $('print').innerHTML = evidence(); var t = document.title; document.title = (E.akce.datum || '').replace(/-/g, '') + '_ETNOBRNO_' + (E.akce.kapela || 'akce').replace(/\s+/g, '_') + '_evidence'; window.print(); document.title = t; }
 
 /* =================== PŘEHLED PŘES VÍC AKCÍ (J18, Keksa 28. 11. 2026) =================== */
 // Jen sčítá, co je zapsané: lidi, hotovost, uzávěrku a položky, které Jarmil zapsal ručně. Nic nedopočítává.
@@ -598,7 +598,7 @@ function potvrdOdbav(b) { b.disabled = true; var k = +$('dK').value || 0, n = $(
   vAkce(function () { return q(sb.rpc('v_odbav', { p_token: TOKEN, p_host: dlg.id, p_osob: dlg.osob, p_plus1: !!dlg.plus1, p_castka: k, p_pozn: n })); }).then(function () { toast('Zapsáno.'); }); }
 function zrusOdbav(b) { b.disabled = true; zavri(); vAkce(function () { return q(sb.rpc('v_odbav', { p_token: TOKEN, p_host: dlg.id, p_osob: 0, p_plus1: false, p_castka: 0, p_pozn: '' })); }); }
 function novyHost() {
-  otevri('<h3>Host navíc</h3><p class="mut">Pořadatel uvidí, že byl dopsán na místě.</p><label class="f">Jméno<input id="nJ" maxlength="120" value="' + esc(hled) + '"></label><label class="f">Počet osob<input id="nO" type="number" value="1" min="1" max="99"></label><label class="f">Cena za osobu' + cenaSelect(E.gratisId, 'nC') + '</label><label class="f">Kdo ho pustil / proč<input id="nN" maxlength="500" placeholder="např. Jarmil po telefonu"></label><div class="row"><button class="btn" style="flex:1" onclick="ulozHost(this)">Pustit dovnitř</button><button class="btn sec" onclick="zavri()">Zpět</button></div>');
+  otevri('<h3>Host navíc</h3><p class="mut">Pořadatel uvidí, že byl dopsán na místě.</p><label class="f">Jméno<input id="nJ" maxlength="120" value="' + esc(hled) + '"></label><label class="f">Počet osob<input id="nO" type="number" value="1" min="1" max="99"></label><label class="f">Cena za osobu' + cenaSelect(E.gratisId, 'nC') + '</label><label class="f">Kdo ho pustil / proč<input id="nN" maxlength="500" placeholder="např. EtnoBrno po telefonu"></label><div class="row"><button class="btn" style="flex:1" onclick="ulozHost(this)">Pustit dovnitř</button><button class="btn sec" onclick="zavri()">Zpět</button></div>');
 }
 function ulozHost(b) {
   var j = $('nJ').value.trim(); if (!j) { toast('Napište jméno.', true); return; }
@@ -663,7 +663,7 @@ function vProdej() {
 }
 function prodej(b, cid, ks) { var c = cena(cid); b.disabled = true; vAkce(function () { return q(sb.rpc('v_prodej', { p_token: TOKEN, p_cena: cid, p_ks: ks })); }).then(function () { toast('Zapsáno: ' + ks + '× ' + c.nazev + ' = ' + kc(c.cena * ks)); }); }
 function smazProdej(id) { if (!confirm('Smazat tento prodej?')) return; vAkce(function () { return q(sb.rpc('v_prodej_smaz', { p_token: TOKEN, p_id: id })); }); }
-function jinaCena() { otevri('<h3>Jiná cena</h3><label class="f">Cena za osobu (Kč)<input id="jC" type="number" inputmode="numeric" min="0"></label><label class="f">Počet osob<input id="jK" type="number" value="1" min="1" max="50"></label><label class="f">Důvod (povinný)<input id="jD" list="duvody" maxlength="200" placeholder="např. rodina kapely"><datalist id="duvody"><option>rodina kapely</option><option>sleva – student</option><option>domluveno s Jarmilem</option><option>doprovod hosta z guest listu</option></datalist></label><div class="row"><button class="btn" style="flex:1" onclick="ulozJinou(this)">Uložit</button><button class="btn sec" onclick="zavri()">Zpět</button></div>'); }
+function jinaCena() { otevri('<h3>Jiná cena</h3><label class="f">Cena za osobu (Kč)<input id="jC" type="number" inputmode="numeric" min="0"></label><label class="f">Počet osob<input id="jK" type="number" value="1" min="1" max="50"></label><label class="f">Důvod (povinný)<input id="jD" list="duvody" maxlength="200" placeholder="např. rodina kapely"><datalist id="duvody"><option>rodina kapely</option><option>sleva – student</option><option>domluveno s EtnoBrno</option><option>doprovod hosta z guest listu</option></datalist></label><div class="row"><button class="btn" style="flex:1" onclick="ulozJinou(this)">Uložit</button><button class="btn sec" onclick="zavri()">Zpět</button></div>'); }
 function ulozJinou(b) {
   var cS = $('jC').value, c = +cS, k = Math.min(50, Math.max(1, +$('jK').value || 1)), d = $('jD').value.trim();
   if (cS === '' || isNaN(c) || c < 0) { toast('Napište cenu.', true); return; } if (!d) { toast('Napište důvod – pořadatel ho uvidí ve vyúčtování.', true); return; }
