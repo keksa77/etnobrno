@@ -569,17 +569,18 @@ function kdeJsem() {
   return naPrehled ? 'Přehled akcí' : 'Seznam akcí';
 }
 function pripominka() {
-  otevri('<h3>Připomínka k aplikaci</h3><p class="mut" style="margin-top:-6px">Co nefunguje, co chybí, jak by to mělo jít. Napište nebo nadiktujte – text pak můžete opravit.</p>' +
+  // Zjednodušeno 28. 11. 2026 (Keksa „nechápu UI“): mikrofon nahoře přes celou šířku, místo v aplikaci se ukládá samo (jen informace).
+  otevri('<h3>Připomínka k aplikaci</h3><p class="mut" style="margin-top:-6px">Co nefunguje nebo co chybí? Napište to do pole, nebo klepněte na mikrofon a řekněte to – text se zapíše sám.</p>' +
+    '<button type="button" class="btn sec mic" id="pM" style="width:100%" onclick="diktuj()">🎤 Nadiktovat</button><div id="pI" class="mut" style="min-height:18px;margin:6px 0"></div>' +
     '<textarea id="pT" rows="6" maxlength="4000" placeholder="Např. Při načítání QR se nic nestalo… / Chtěl bych tady vidět…"></textarea>' +
-    '<div class="dikt"><button type="button" class="btn sec mic" id="pM" onclick="diktuj()">🎤 Diktovat</button><span id="pI" class="mut"></span></div>' +
-    '<label class="f">Kde v aplikaci<input id="pK" maxlength="100" value="' + esc(kdeJsem()) + '"></label>' +
-    '<div class="row"><button class="btn" style="flex:1" onclick="ulozPripominku(this)">Odeslat</button><button class="btn sec" onclick="zavri()">Zpět</button></div>' +
+    '<input type="hidden" id="pK" value="' + esc(kdeJsem()) + '"><p class="mut" style="margin:6px 0 10px">Připomínka se uloží i s tím, kde v aplikaci jste: <b>' + esc(kdeJsem()) + '</b></p>' +
+    '<div class="row"><button class="btn" style="flex:1" onclick="ulozPripominku(this)">Odeslat připomínku</button><button class="btn sec" onclick="zavri()">Zpět</button></div>' +
     (TOKEN ? '' : '<p style="margin:12px 0 0"><a href="#" onclick="zavri();renderPripominky();return false">Zobrazit odeslané připomínky ›</a></p>'));
 }
-function stopDikt() { if (REC) { REC.onend = null; try { REC.stop(); } catch (e) { } REC = null; } var b = $('pM'); if (b) { b.textContent = '🎤 Diktovat'; b.classList.remove('nahrava'); } }
+function stopDikt() { if (REC) { REC.onend = null; try { REC.stop(); } catch (e) { } REC = null; } var b = $('pM'); if (b) { b.textContent = '🎤 Nadiktovat'; b.classList.remove('nahrava'); } }
 function diktuj() {
   var pole = $('pT'), btn = $('pM'), info = $('pI');
-  if (!SR) { info.textContent = 'Tento prohlížeč diktování neumí – použijte mikrofon na klávesnici telefonu.'; return; }
+  if (!SR) { info.textContent = 'Tento prohlížeč diktování neumí – klepněte do pole a použijte mikrofon na klávesnici telefonu.'; return; }
   if (REC) { REC.stop(); return; }
   var zaklad = pole.value ? pole.value.replace(/\s*$/, ' ') : '', chybaDikt = false;
   REC = new SR(); REC.lang = 'cs-CZ'; REC.continuous = true; REC.interimResults = true;
@@ -589,9 +590,9 @@ function diktuj() {
     pole.value = zaklad + hotovo + rozprac;
   };
   REC.onerror = function (e) { chybaDikt = true; info.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Povolte prosím mikrofon pro tuto stránku.' : e.error === 'no-speech' ? 'Nic nebylo slyšet – zkuste to znovu.' : 'Diktování se přerušilo (' + e.error + ').'; };
-  REC.onend = function () { REC = null; btn.textContent = '🎤 Diktovat'; btn.classList.remove('nahrava'); if (!chybaDikt) info.textContent = 'Text můžete před odesláním upravit.'; };
+  REC.onend = function () { REC = null; btn.textContent = '🎤 Nadiktovat'; btn.classList.remove('nahrava'); if (!chybaDikt) info.textContent = pole.value.trim() ? 'Hotovo. Text v poli můžete opravit a pak odeslat.' : ''; };
   try { REC.start(); } catch (e) { REC = null; info.textContent = 'Diktování nejde spustit.'; return; }
-  btn.textContent = '⏹ Zastavit'; btn.classList.add('nahrava'); info.textContent = 'Poslouchám… mluvte česky.';
+  btn.textContent = '⏹ Zastavit diktování'; btn.classList.add('nahrava'); info.textContent = 'Poslouchám… mluvte česky, text se píše do pole níže.';
 }
 async function ulozPripominku(b) {
   var t = $('pT').value.trim(), k = $('pK').value.trim();
