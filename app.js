@@ -392,7 +392,7 @@ async function vyresit(id, ano) { try { await q(sb.from('pripominka').update({ v
 function renderNeplatny() { clearInterval(poll); poll = null; stopCam(); app('<div class="blocked"><h2>Přístup není platný</h2><p class="mut">Akce skončila, nebo pořadatel přístup zrušil. Požádejte ho o nový QR kód.</p></div>' + verze()); }
 async function vNacti() {
   var d = await q(sb.rpc('v_nacti', { p_token: TOKEN }));
-  E = { akce: { kapela: d.akce.kapela, datum: d.akce.datum, klub: d.akce.klub, zacatek: (d.akce.zacatek || '').slice(0, 5) }, naMisteId: d.akce.na_miste_cena_id, gratisId: d.akce.gratis_cena_id,
+  E = { akce: { kapela: d.akce.kapela, datum: d.akce.datum, klub: d.akce.klub, zacatek: (d.akce.zacatek || '').slice(0, 5), pocStav: +d.akce.poc_stav || 0 }, naMisteId: d.akce.na_miste_cena_id, gratisId: d.akce.gratis_cena_id,
     ceny: d.ceny.map(function (c) { return { id: c.id, nazev: c.nazev, cena: +c.cena, druh: c.druh }; }), lidi: d.hoste.map(hostZDb), prodeje: d.prodeje.map(prodejZDb),
     permN: d.perm, kodyCelkem: d.kody_celkem, kodyPouz: d.kody_pouzite };
 }
@@ -404,7 +404,7 @@ async function vStart() {
 async function vAkce(fn) { try { var r = await fn(); await vNacti(); renderV(); return r; } catch (e) { chyba(e); } }
 function renderV() {
   var a = E.akce, s = soucty(), tabs = [['seznam', 'Seznam'], ['kod', 'Vstupenka'], ['prodej', 'Prodej'], ['cenik', 'Ceník']];
-  var h = '<header><h1>' + esc(a.kapela) + '</h1><p>' + dat(a.datum) + ' · ' + esc(a.klub) + ' · v sále <b>' + s.vSale + '</b></p></header><nav>' + tabs.map(function (t) { return '<button class="' + (tabV === t[0] ? 'on' : '') + '" onclick="stopCam();tabV=\'' + t[0] + '\';renderV()">' + t[1] + '</button>'; }).join('') + '</nav><main>';
+  var h = '<header><h1>' + esc(a.kapela) + '</h1><p>' + dat(a.datum) + ' · ' + esc(a.klub) + ' · v sále <b>' + s.vSale + '</b> · v pokladně <b>' + kc(a.pocStav + s.hot) + '</b></p></header><nav>' + tabs.map(function (t) { return '<button class="' + (tabV === t[0] ? 'on' : '') + '" onclick="stopCam();tabV=\'' + t[0] + '\';renderV()">' + t[1] + '</button>'; }).join('') + '</nav><main>';
   h += ({ seznam: vSeznam, kod: vKod, prodej: vProdej, cenik: vCenik })[tabV]();
   app(h + '</main>' + verze() + fab());
   var f = $('hledej'); if (f && hled) { f.focus(); f.setSelectionRange(hled.length, hled.length); }
@@ -479,10 +479,13 @@ function skenuj() {
     })();
   }).catch(function () { box.innerHTML = '<div class="note">Kamera není dostupná (zamítnuté povolení). Povolte kameru v prohlížeči, nebo zadejte číslo ručně.</div>'; });
 }
+function vPokladna(s) {
+  return '<div class="card"><h2>Pokladna</h2><table><tr><td>Počáteční stav</td><td class="n">' + kc(E.akce.pocStav) + '</td></tr><tr><td>Tržba v hotovosti (zapsáno)</td><td class="n">' + kc(s.hot) + '</td></tr><tr><td><b>Má být v pokladně</b></td><td class="n"><b>' + kc(E.akce.pocStav + s.hot) + '</b></td></tr></table></div>';
+}
 function vProdej() {
   var vs = E.ceny.filter(function (c) { return c.druh === 'vstup' && c.cena > 0; }), pm = E.ceny.filter(function (c) { return c.druh === 'perm'; });
   var dnes = E.prodeje.reduce(function (a, x) { return a + x.ks; }, 0);
-  var h = '<div class="card"><h2>Prodej na místě</h2><p class="mut">Klepněte na počet vstupenek, které člověk nebo skupina právě platí.</p>';
+  var s = soucty(), h = vPokladna(s) + '<div class="card"><h2>Prodej na místě</h2><p class="mut">Klepněte na počet vstupenek, které člověk nebo skupina právě platí.</p>';
   vs.forEach(function (c) { h += '<div class="prc"><div class="prh"><b>' + esc(c.nazev) + '</b><span>' + c.cena + ' Kč / os.</span></div><div class="pr">' + [1, 2, 3, 4].map(function (n) { return '<button onclick="prodej(this,\'' + c.id + '\',' + n + ')"><b>' + n + '×</b><span>' + (c.cena * n) + ' Kč</span></button>'; }).join('') + '</div></div>'; });
   h += '<div class="pr" style="grid-template-columns:1fr;margin-top:6px"><button class="alt" onclick="jinaCena()"><b>Jiná cena</b><span>sleva, výjimka – s důvodem</span></button></div>';
   if (pm.length) h += '<h2 style="margin-top:16px">Prodej permanentky</h2>' + pm.map(function (c) { return '<div class="pr" style="grid-template-columns:1fr"><button onclick="prodej(this,\'' + c.id + '\',1)"><b>' + esc(c.nazev) + '</b><span>' + c.cena + ' Kč</span></button></div>'; }).join('');
