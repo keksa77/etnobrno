@@ -30,7 +30,7 @@ async function q(p) { var r = await p; if (r.error) throw r.error; return r.data
 function otevri(h) { $('sheet').innerHTML = h; $('modal').className = 'modal on'; }
 function zavri() { stopDikt(); $('modal').className = 'modal'; }
 function modalOtevreny() { return $('modal').className.indexOf('on') >= 0; }
-$('modal').addEventListener('click', function (e) { if (e.target.id === 'modal') zavri(); });
+// Okno se zavírá jen tlačítkem (Zpět / Zavřít) – klik vedle by zahodil rozepsaná data (Keksa 28. 11. 2026).
 function cena(id) { return (E && E.ceny.filter(function (c) { return c.id === id; })[0]) || { nazev: '?', cena: 0, druh: 'vstup' }; }
 function verze() { var v = window.JARMIL_VERZE || {}; return '<div class="foot">verze ' + esc(v.build) + ' · ' + esc(v.datum) + '</div>'; }
 if (CFG.prostredi) $('dev').innerHTML = '<div class="dev">' + esc(CFG.prostredi) + ' – jen zkušební data</div>';

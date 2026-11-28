@@ -1,2 +1,2 @@
 // Doplní nasazení (GitHub Actions). V repozitáři zůstává 'dev'.
-window.JARMIL_VERZE = { build: 18, datum: '28. 11. 2026 02:12' };
+window.JARMIL_VERZE = { build: 19, datum: '28. 11. 2026 02:45' };
