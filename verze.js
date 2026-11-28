@@ -1,2 +1,2 @@
 // Doplní nasazení (GitHub Actions). V repozitáři zůstává 'dev'.
-window.ETNOBRNO_VERZE = { build: 38, datum: '28. 11. 2026 19:03' };
+window.ETNOBRNO_VERZE = { build: 40, datum: '28. 11. 2026 19:17' };

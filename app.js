@@ -196,6 +196,7 @@ function renderJ() {
   h += ({ akce: jAkce, seznamy: jSeznamy, kody: jKody, vchodar: jVchodar, prubeh: jPrubeh, vyuct: jVyuct })[tabJ]();
   app(h + '</main>' + verze() + fab());
   if (tabJ === 'vchodar') kresliQR($('qr'), 5);
+  if (tabJ === 'prubeh' && H.on) nactiHistorii();
   $('print').innerHTML = evidence();
   clearInterval(poll); poll = null;
   if (tabJ === 'prubeh' || tabJ === 'vyuct') poll = setInterval(function () { var ae = document.activeElement; if (!modalOtevreny() && document.visibilityState === 'visible' && !(ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName))) nactiAkci(E.id).then(renderJ).catch(function () { }); }, 15000);
@@ -384,7 +385,7 @@ function jPrubeh() {
   E.perm.forEach(function (t) { ud.push({ t: t, x: 'Příchod na permanentku' }); });
   ud.sort(function (a, b) { return new Date(b.t) - new Date(a.t); });
   return '<div class="stats"><div class="stat"><b>' + s.vSale + '</b><span>v sále</span></div><div class="stat"><b>' + plan() + '</b><span>plán (seznamy + vstupenky)</span></div><div class="stat"><b>' + kc((E.akce.pocStav || 0) + s.hot) + '</b><span>má být v pokladně</span></div></div>' +
-    '<div class="card"><h2>Co se děje u vchodu</h2><p class="mut">Obnovuje se samo každých 15 s. Chybný zápis opravíte tlačítkem vpravo – i po ukončení akce.</p>' + (ud.length ? '<table>' + ud.map(function (u) { return '<tr><td style="width:60px" class="mut">' + cas(u.t) + '</td><td>' + u.x + '</td><td style="width:1%;text-align:right">' + (u.b || '') + '</td></tr>'; }).join('') + '</table>' : '<p class="mut">Zatím nikdo neprošel.</p>') + '</div>';
+    '<div class="card"><h2>Co se děje u vchodu</h2><p class="mut">Obnovuje se samo každých 15 s. Chybný zápis opravíte tlačítkem vpravo – i po ukončení akce.</p>' + (ud.length ? '<table>' + ud.map(function (u) { return '<tr><td style="width:60px" class="mut">' + cas(u.t) + '</td><td>' + u.x + '</td><td style="width:1%;text-align:right">' + (u.b || '') + '</td></tr>'; }).join('') + '</table>' : '<p class="mut">Zatím nikdo neprošel.</p>') + '</div>' + hKarta();
 }
 // J14 – Jarmil opraví odbavení a smaže chybný prodej (Keksa 28. 11. 2026). Správce má na tabulky plná práva (RLS).
 function opravOdbav(id) {
@@ -424,6 +425,69 @@ function jVyPolozky() {
   return '<div class="card"><h2>Další položky vyúčtování</h2><p class="mut">Zapisujete vy, jako na papírovém archu (i se znaménkem, např. nájem −2000). Aplikace je uloží a vytiskne, ale nic z nich nepočítá, dokud nebude jasné, jak se počítají.</p><div class="grid2">' +
     VY.map(function (x) { return '<label class="f">' + x[1] + ' (Kč)<input type="number" step="any" value="' + (v[x[0]] == null ? '' : +v[x[0]]) + '" onchange="updAkce({vy_' + x[0] + ':this.value===\'\'?null:+this.value})"></label>'; }).join('') +
     '</div><label class="f">Poznámka k vyúčtování<textarea rows="2" maxlength="2000" onchange="updAkce({vy_pozn:this.value.trim()})">' + esc(v.pozn) + '</textarea></label></div>';
+}
+
+/* ---------- historie změn akce (Keksa 28. 11. 2026) ---------- */
+// Záznamy zapisuje databáze (tabulka historie, migrace 0800). Tady se jen čtou a převádějí do češtiny.
+var H = { on: false, kdo: '', data: [], akce: null };
+function hKarta() {
+  if (!H.on) return '<div class="card"><h2>Historie změn</h2><p class="mut">Všechno, co se u akce stalo: kdo, kdy a co změnil – i opravy a smazané zápisy.</p><button class="btn sec" onclick="H.on=true;renderJ()">Zobrazit historii</button></div>';
+  var L = H.akce === E.id ? H.data.filter(function (r) { return !H.kdo || (H.kdo === 'vchodař' ? r.kdo === 'vchodař' : r.kdo !== 'vchodař'); }) : [];
+  return '<div class="card"><h2>Historie změn</h2><div class="row" style="margin-bottom:8px"><select onchange="H.kdo=this.value;renderJ()">' +
+    [['', 'všichni'], ['vchodař', 'jen vchodař'], ['spravce', 'jen správce a systém']].map(function (o) { return '<option value="' + o[0] + '"' + (H.kdo === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+    '</select><button class="btn sm sec" onclick="H.on=false;renderJ()">Skrýt</button></div><div id="hist">' + (L.length ? hTabulka(L) : '<p class="mut">Načítám…</p>') + '</div></div>';
+}
+async function nactiHistorii() {
+  try { var d = await q(sb.from('historie').select('cas,kdo,tabulka,operace,data').eq('akce_id', E.id).order('cas', { ascending: false }).order('id', { ascending: false }).limit(1000));
+    H.data = d; H.akce = E.id;
+    var L = d.filter(function (r) { return !H.kdo || (H.kdo === 'vchodař' ? r.kdo === 'vchodař' : r.kdo !== 'vchodař'); });
+    if ($('hist')) $('hist').innerHTML = L.length ? hTabulka(L) : '<p class="mut">Zatím žádné záznamy.</p>';
+  } catch (e) { chyba(e); }
+}
+function hTabulka(L) {
+  var dnes = dnesISO();
+  return '<table>' + L.map(function (r) { var t = hPopis(r); if (!t) return ''; var c = new Date(r.cas), den = c.toISOString().slice(0, 10) === dnes ? '' : c.getDate() + '. ' + (c.getMonth() + 1) + '. ';
+    return '<tr><td style="width:64px;white-space:nowrap" class="mut">' + den + cas(r.cas) + '</td><td>' + t + '<div class="mut" style="font-size:12px">' + esc(r.kdo) + '</div></td></tr>'; }).join('') + '</table>';
+}
+function hKc(v) { return v == null ? '–' : kc(v); }
+function hCena(id) { var c = E.ceny.filter(function (x) { return x.id === id; })[0]; return c ? c.nazev + ' ' + c.cena + ' Kč' : 'smazaná cena'; }
+function hZmeny(st, nv, P) { return Object.keys(nv).filter(function (k) { return P[k]; }).map(function (k) { var f = P[k][1] || function (v) { return v == null || v === '' ? '–' : esc(v); };
+  return P[k][0] + ': ' + f(st[k]) + ' → ' + f(nv[k]); }).join('; '); }
+function hPopis(r) {
+  var d = r.data || {}, o = r.operace, t = r.tabulka, n = d.nove || {}, st = d.stare || {}, j = esc(d.jmeno || '');
+  if (t === 'akce') {
+    if (o === 'INSERT') return '<b>Akce založena</b>: ' + esc(d.kapela) + ', ' + dat(d.datum);
+    if ('ukoncena' in n) return n.ukoncena ? '<b>Akce ukončena</b> – vchodař ztratil přístup' : '<b>Akce znovu otevřena</b>';
+    if ('jmena_smazana' in n) return 'Jména hostů smazána (90 dní po akci)';
+    if ('pokl_skutecne' in n || 'pokl_uzavreno' in n) return '<b>Uzávěrka pokladny</b>: skutečně ' + hKc(n.pokl_skutecne != null ? n.pokl_skutecne : st.pokl_skutecne) + (n.pokl_pozn ? ' – ' + esc(n.pokl_pozn) : '');
+    var a = hZmeny(st, n, { kapela: ['Kapela'], datum: ['Datum', dat], klub: ['Klub'], zacatek: ['Začátek', function (v) { return v ? String(v).slice(0, 5) : '–'; }], poc_stav: ['Počáteční stav pokladny', hKc],
+      vy_najem: ['Nájem', hKc], vy_promo_fix: ['Promo fix', hKc], vy_promo_plus: ['Promo plus', hKc], vy_sms: ['SMS tržba', hKc], vy_perm: ['Permanentky (Kč)', hKc], vy_pozn: ['Poznámka k vyúčtování'] });
+    return a ? 'Akce – ' + a : ''; // technické změny (vazby na ceny) nezobrazovat
+  }
+  if (t === 'cena') {
+    if (o === 'INSERT') return 'Nová cena v ceníku: ' + esc(d.nazev) + ' ' + hKc(d.cena);
+    if (o === 'DELETE') return 'Smazána cena: ' + esc(d.nazev) + ' ' + hKc(d.cena);
+    return 'Ceník – ' + (d.nazev ? esc(d.nazev) + ': ' : '') + (hZmeny(st, n, { nazev: ['Název'], cena: ['Cena', hKc], druh: ['Druh', function (v) { return v === 'perm' ? 'permanentka' : 'vstupné'; }] }) || 'pořadí');
+  }
+  if (t === 'host') {
+    if (o === 'INSERT') return d.na_miste ? '<b>Host navíc</b>: ' + esc(d.jmeno) + ', ' + pl(d.prislo_osob || d.osob, 'osoba', 'osoby', 'osob') + ', ' + hKc(d.castka) + ' (' + hCena(d.cena_id) + ')' + (d.pozn ? ' – ' + esc(d.pozn) : '')
+      : 'Přidáno na ' + (d.typ === 'guest' ? 'guest list' : 'rezervace') + ': ' + esc(d.jmeno) + ', ' + pl(d.osob, 'osoba', 'osoby', 'osob') + (d.plus1 ? ' +1' : '') + (d.pozn ? ' – ' + esc(d.pozn) : '');
+    if (o === 'DELETE') return 'Smazáno ze seznamu: ' + esc(d.jmeno);
+    if ('prislo_cas' in n && n.prislo_cas && !st.prislo_cas) return '<b>Odbaven</b> ' + j + ': ' + pl((n.prislo_osob || 0) + (n.prislo_plus1 ? 1 : 0), 'osoba', 'osoby', 'osob') + ', ' + hKc(n.castka) + (n.pozn ? ' – ' + esc(n.pozn) : '');
+    if ('prislo_cas' in n && !n.prislo_cas) return '<b>Zrušeno odbavení</b> ' + j;
+    var z = hZmeny(st, n, { prislo_osob: ['přišlo osob'], prislo_plus1: ['doprovod', function (v) { return v ? 'ano' : 'ne'; }], castka: ['vybráno', hKc], jmeno: ['jméno'], osob: ['osob na seznamu'],
+      plus1: ['smí +1', function (v) { return v ? 'ano' : 'ne'; }], cena_id: ['cena', hCena], pozn: ['poznámka'], typ: ['seznam'] });
+    return ('prislo_osob' in n || 'castka' in n ? '<b>Opraveno odbavení</b> ' : 'Upraveno ') + j + (z ? ': ' + z : '');
+  }
+  if (t === 'prodej') { var p = d.ks + '× ' + (d.cena_id ? esc(hCena(d.cena_id).replace(/ \d+ Kč$/, '')) + ' ' : '') + hKc(d.cena) + (d.duvod ? ' (' + esc(d.duvod) + ')' : '');
+    return o === 'DELETE' ? '<b>Smazán prodej</b> ' + p : o === 'INSERT' ? 'Prodej ' + p : 'Prodej upraven'; }
+  if (t === 'perm_prichod') return o === 'DELETE' ? 'Smazán příchod na permanentku' : 'Příchod na permanentku';
+  if (t === 'pristup') { if (o === 'INSERT') return 'Vytvořen přístup vchodaře';
+    if (n.zrusen === true) return '<b>Zrušen přístup vchodaře</b>'; if ('token' in n) return 'Nový přístup vchodaře (starý odkaz přestal platit)'; return 'Přístup vchodaře obnoven'; }
+  if (t === 'kod') { if (o === 'INSERT') return 'Přidáno ' + pl((d.kody || []).length, 'kód', 'kódy', 'kódů') + ' vstupenek';
+    if (o === 'DELETE') return 'Smazáno ' + pl((d.kody || []).length, 'kód', 'kódy', 'kódů') + ': ' + (d.kody || []).map(fmtKod).join(', ');
+    return (n.pouzit ? 'Vstupenka ' + fmtKod(d.kod || '') + ' odbavena' : 'Vstupenka ' + fmtKod(d.kod || '') + ' vrácena'); }
+  return esc(t + ' ' + o);
 }
 
 /* ---------- evidence A4 ---------- */
